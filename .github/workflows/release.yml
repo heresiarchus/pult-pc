@@ -1,48 +1,77 @@
-# Нова версія: змінити VERSION у controls.py, дописати розділ у CHANGELOG.md, запушити тег vX.Y.
-# Тут збираються Windows-збірка, Linux-архів і APK, і з них робиться реліз на GitHub.
-# Пульти на ПК знаходять його самі (releases/latest/download/latest.json) і пропонують «Оновити».
+# Нова версія: змінити VERSION у controls.py, дописати розділ у CHANGELOG.md і запушити в main.
+# Якщо релізу з такою версією ще немає, тут збираються Windows-збірка, Linux-архів і APK,
+# і з них робиться реліз vX.Y (мітку ставить сам GitHub). Пульти на ПК знаходять його самі
+# (releases/latest/download/latest.json) і пропонують «Оновити».
 name: Реліз
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["controls.py", "CHANGELOG.md", ".github/workflows/release.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Чи нова це версія
+        id: ver
+        run: |
+          v=$(python3 -c "import re; print(re.search(r'VERSION = \"([^\"]+)\"', open('controls.py', encoding='utf-8').read()).group(1))")
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" > /dev/null 2>&1; then
+            echo "Реліз v$v уже є — нічого не збираю."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Нова версія v$v."
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-python@v5
+        if: steps.ver.outputs.new == 'true'
         with:
           python-version: "3.12"
 
       - uses: actions/setup-java@v4
+        if: steps.ver.outputs.new == 'true'
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Android SDK (platform 35, build-tools 35.0.1)
+        if: steps.ver.outputs.new == 'true'
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.1" > /dev/null
 
       - name: Застосунок для Android
+        if: steps.ver.outputs.new == 'true'
         env:
           PULT_KEYSTORE_PASSWORD: ${{ secrets.PULT_KEYSTORE_PASSWORD }}
         run: python build_android.py
 
       - name: Збірка для Windows
+        if: steps.ver.outputs.new == 'true'
         run: python build_windows.py
 
       - name: Файли релізу
-        run: python build_release.py "$GITHUB_REF_NAME"
+        if: steps.ver.outputs.new == 'true'
+        run: python build_release.py "${{ steps.ver.outputs.tag }}"
 
       - name: Опублікувати
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.ver.outputs.new == 'true'
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/release/PultPC-Windows.zip dist/release/PultPC-Linux.zip \
+          tag="${{ steps.ver.outputs.tag }}"
+          gh release create "$tag" dist/release/PultPC-Windows.zip dist/release/PultPC-Linux.zip \
             dist/release/PultPC.apk dist/release/latest.json \
-            --title "Пульт ПК ${GITHUB_REF_NAME#v}" --notes-file dist/release/notes.md --latest
+            --target "$GITHUB_SHA" --title "Пульт ПК ${tag#v}" --notes-file dist/release/notes.md --latest

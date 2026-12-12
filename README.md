@@ -30,9 +30,10 @@
 
 **Як випустити нову версію** (для того, хто веде репозиторій):
 1. змінити `VERSION` у `controls.py` і дописати розділ у `CHANGELOG.md` (його текст побачать на телефоні);
-2. закомітити й запушити тег: `git tag v2.3 && git push origin main v2.3`.
+2. закомітити й запушити в `main`.
 
-GitHub Actions (`.github/workflows/release.yml`) збере Windows-збірку, архів для Linux і APK та опублікує реліз.
+Якщо релізу з такою версією ще немає, GitHub Actions (`.github/workflows/release.yml`) збере Windows-збірку,
+архів для Linux і APK та опублікує реліз `vX.Y` (мітку ставить сам). Зібрати заново можна вручну: Actions → «Реліз» → Run workflow.
 Пульти знайдуть його самі (`releases/latest/download/latest.json`). Репозиторій має бути публічним, бо пульти завантажують
 релізи без входу в GitHub. У налаштуваннях репозиторію (Settings → Secrets and variables → Actions) має бути секрет
 `PULT_KEYSTORE_PASSWORD`: пароль до ключа підпису застосунку `android/pult.keystore`.
