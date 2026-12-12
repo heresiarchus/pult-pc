@@ -1,0 +1,406 @@
+package ua.pultpc.app;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Base64;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Пульт ПК: та сама сторінка пульта (assets/web/index.html), що й у браузері, плюс:
+ * - запити до ПК робить застосунок (обмеження браузера щодо локальної мережі не заважають);
+ * - кнопки гучності телефона керують гучністю ПК, поки ПК на зв'язку;
+ * - ПК, з якого завантажено застосунок, уже вшитий у APK (ApkPayload) — сканувати нічого не треба;
+ * - оновлюється одним натисканням: новий APK бере у свого ПК (SelfUpdate).
+ */
+public class MainActivity extends Activity {
+    private static final String HOST = "appassets.androidplatform.net";
+    private static final String ORIGIN = "https://" + HOST;
+    private static final int BG = 0xFF0E1014;
+    private static final int MAX_RESPONSE = 1 << 20;
+
+    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private WebView web;
+    private SelfUpdate update;
+    private volatile boolean volumeKeys;
+    private long lastVolume;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(BG);
+        web = new WebView(this);
+        web.setBackgroundColor(BG);
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        edgeToEdge(root);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setSupportZoom(false);
+        web.addJavascriptInterface(new Bridge(), "PultApp");
+        web.setWebViewClient(new Client());
+        update = new SelfUpdate(this, pool, this::postUpdate);
+
+        JSONArray pcs = new JSONArray();
+        append(pcs, injectedPcs());
+        append(pcs, intentPcs(getIntent()));
+        web.loadUrl(pageUrl(pcs));
+        if (SelfUpdate.ACTION_STATUS.equals(getIntent().getAction())) {
+            update.onStatus(getIntent());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (SelfUpdate.ACTION_STATUS.equals(intent.getAction())) {
+            update.onStatus(intent); // відповідь системного встановлювача
+            return;
+        }
+        setIntent(intent);
+        JSONArray pcs = intentPcs(intent);
+        if (pcs != null && pcs.length() > 0) {
+            web.loadUrl(pageUrl(pcs));
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        web.onResume();
+        update.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        web.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        pool.shutdownNow();
+        web.destroy();
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- кнопки телефона
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (volumeKeys && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                long now = SystemClock.uptimeMillis();
+                // утримання кнопки: Android шле повтори часто, а ПК досить кроку раз на ~0.17 с
+                if (e.getRepeatCount() == 0 || now - lastVolume >= 170) {
+                    lastVolume = now;
+                    String dir = code == KeyEvent.KEYCODE_VOLUME_UP ? "up" : "down";
+                    web.evaluateJavascript("window.pultVolumeKey && pultVolumeKey('" + dir + "')", null);
+                }
+            }
+            return true; // гучність самого телефона не змінюємо
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        web.evaluateJavascript("!!(window.pultBack && pultBack())", handled -> {
+            if (!"true".equals(handled)) {
+                defaultBack();
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void defaultBack() {
+        super.onBackPressed();
+    }
+
+    // ---------------------------------------------------------------- які ПК додати
+
+    private static String pageUrl(JSONArray pcs) {
+        // ?t= — щоб сторінка завантажилась заново навіть тоді, коли змінилось лише #merge
+        String url = ORIGIN + "/index.html?t=" + SystemClock.elapsedRealtime();
+        if (pcs != null && pcs.length() > 0) {
+            url += "#merge=" + Base64.encodeToString(pcs.toString().getBytes(StandardCharsets.UTF_8),
+                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+        }
+        return url;
+    }
+
+    private static void append(JSONArray to, JSONArray from) {
+        if (from == null) {
+            return;
+        }
+        for (int i = 0; i < from.length(); i++) {
+            Object item = from.opt(i);
+            if (item instanceof JSONObject) {
+                to.put(item);
+            }
+        }
+    }
+
+    /** ПК, з якого завантажено цей APK (лише вперше після встановлення чи оновлення). */
+    private JSONArray injectedPcs() {
+        try {
+            byte[] data = ApkPayload.read(new File(getApplicationInfo().sourceDir), ApkPayload.PULT_ID);
+            if (data == null) {
+                return null;
+            }
+            String digest = sha256(data);
+            SharedPreferences prefs = getSharedPreferences("pult", MODE_PRIVATE);
+            if (digest.equals(prefs.getString("injected", null))) {
+                return null;
+            }
+            prefs.edit().putString("injected", digest).apply();
+            return new JSONArray(new String(data, StandardCharsets.UTF_8));
+        } catch (IOException | JSONException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** pultpc://add?d=<base64url JSON> — кнопка «Уже є — відкрити» в пульті в браузері. */
+    private static JSONArray intentPcs(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) {
+            return null;
+        }
+        Uri uri = intent.getData();
+        if (!"pultpc".equals(uri.getScheme()) || !"add".equals(uri.getHost())) {
+            return null;
+        }
+        try {
+            String d = uri.getQueryParameter("d");
+            if (d == null) {
+                return null;
+            }
+            byte[] json = Base64.decode(d, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            return new JSONArray(new String(json, StandardCharsets.UTF_8));
+        } catch (JSONException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String sha256(byte[] data) {
+        try {
+            byte[] h = MessageDigest.getInstance("SHA-256").digest(data);
+            return Base64.encodeToString(h, Base64.NO_WRAP);
+        } catch (Exception e) {
+            return String.valueOf(java.util.Arrays.hashCode(data));
+        }
+    }
+
+    // ---------------------------------------------------------------- вікно на весь екран
+
+    private void edgeToEdge(View root) {
+        if (Build.VERSION.SDK_INT < 30) {
+            return; // старіші Android самі лишають місце під рядком стану
+        }
+        getWindow().setDecorFitsSystemWindows(false);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                    | WindowInsets.Type.ime());
+            v.setPadding(i.left, i.top, i.right, i.bottom);
+            return WindowInsets.CONSUMED;
+        });
+    }
+
+    // ---------------------------------------------------------------- сторінка й зв'язок з ПК
+
+    private final class Client extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if (!HOST.equals(u.getHost())) {
+                return null;
+            }
+            String path = u.getPath();
+            if (path == null || path.equals("/")) {
+                path = "/index.html";
+            }
+            if (path.contains("..")) {
+                return notFound();
+            }
+            try {
+                String mime = mime(path);
+                WebResourceResponse r = new WebResourceResponse(mime, mime.startsWith("text/") ? "utf-8" : null,
+                        getAssets().open("web" + path));
+                r.setResponseHeaders(Collections.singletonMap("Cache-Control", "no-cache"));
+                return r;
+            } catch (IOException e) {
+                return notFound();
+            }
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if (HOST.equals(u.getHost())) {
+                return false;
+            }
+            try { // будь-які інші посилання — у звичайному браузері, не тут
+                startActivity(new Intent(Intent.ACTION_VIEW, u));
+            } catch (RuntimeException ignored) {
+                // немає чим відкрити
+            }
+            return true;
+        }
+    }
+
+    private static WebResourceResponse notFound() {
+        return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null,
+                new ByteArrayInputStream(new byte[0]));
+    }
+
+    private static String mime(String path) {
+        if (path.endsWith(".html")) return "text/html";
+        if (path.endsWith(".svg")) return "image/svg+xml";
+        if (path.endsWith(".png")) return "image/png";
+        if (path.endsWith(".js")) return "text/javascript";
+        if (path.endsWith(".css")) return "text/css";
+        if (path.endsWith(".json") || path.endsWith(".webmanifest")) return "application/json";
+        return "application/octet-stream";
+    }
+
+    /** Методи, які сторінка викликає як window.PultApp.… */
+    private final class Bridge {
+        @JavascriptInterface
+        public void request(final String id, final String url, final String key, final String body,
+                            final int timeoutMs) {
+            pool.execute(() -> {
+                int status = 0;
+                String text;
+                HttpURLConnection c = null;
+                try {
+                    Uri u = Uri.parse(url);
+                    String path = u.getPath();
+                    if (!"http".equals(u.getScheme()) || path == null || !path.startsWith("/api/")) {
+                        throw new IOException("Некоректна адреса");
+                    }
+                    int timeout = Math.max(1000, Math.min(timeoutMs, 30000));
+                    c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(Math.min(timeout, 5000));
+                    c.setReadTimeout(timeout);
+                    c.setUseCaches(false);
+                    c.setInstanceFollowRedirects(false);
+                    if (key != null && !key.isEmpty()) {
+                        c.setRequestProperty("X-Key", key);
+                    }
+                    if (body != null) {
+                        byte[] b = body.getBytes(StandardCharsets.UTF_8);
+                        c.setRequestMethod("POST");
+                        c.setDoOutput(true);
+                        c.setRequestProperty("Content-Type", "application/json");
+                        c.setFixedLengthStreamingMode(b.length);
+                        try (OutputStream out = c.getOutputStream()) {
+                            out.write(b);
+                        }
+                    }
+                    status = c.getResponseCode();
+                    InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    text = in == null ? "" : readAll(in);
+                } catch (Exception e) {
+                    status = 0;
+                    text = String.valueOf(e.getMessage());
+                    if (c != null) {
+                        c.disconnect(); // при успіху з'єднання лишається відкритим для наступних натискань
+                    }
+                }
+                reply(id, status, text);
+            });
+        }
+
+        @JavascriptInterface
+        public void setVolumeKeys(boolean on) {
+            volumeKeys = on;
+        }
+
+        /** versionCode цього застосунку: сторінка порівнює його з тим, що роздає ПК. */
+        @JavascriptInterface
+        public int appVersion() {
+            return (int) update.installedVersion();
+        }
+
+        /** «Оновити застосунок»: url — http://ПК/pult.apk?k=ключ. */
+        @JavascriptInterface
+        public void updateApp(final String url) {
+            runOnUiThread(() -> update.start(url));
+        }
+    }
+
+    private void postUpdate(String state, String detail) {
+        final String js = "window.__pultAppUpdate && __pultAppUpdate(" + JSONObject.quote(state) + ","
+                + (detail == null ? "null" : JSONObject.quote(detail)) + ")";
+        runOnUiThread(() -> {
+            if (!isDestroyed()) {
+                web.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    private void reply(String id, int status, String text) {
+        final String js = "window.__pultReply && __pultReply(" + JSONObject.quote(id) + "," + status + ","
+                + JSONObject.quote(text) + ")";
+        runOnUiThread(() -> {
+            if (!isDestroyed()) {
+                web.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    private static String readAll(InputStream in) throws IOException {
+        try (InputStream input = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = input.read(buf)) > 0) {
+                if (out.size() + n > MAX_RESPONSE) {
+                    throw new IOException("Завелика відповідь");
+                }
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+}

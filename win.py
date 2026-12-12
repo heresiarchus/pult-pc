@@ -1,0 +1,464 @@
+"""Керування Windows через WinAPI (ctypes): клавіші, вікна, яскравість, екран, сон.
+
+Лише стандартна бібліотека Python і системні DLL Windows, без сторонніх пакетів:
+так пульт не блокує «Інтелектуальне керування програмами» (Smart App Control).
+"""
+from __future__ import annotations
+
+import ctypes
+import subprocess
+import threading
+import time
+import winreg
+from ctypes import wintypes
+
+from controls import ControlError, log
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+powrprof = ctypes.WinDLL("powrprof", use_last_error=True)
+dxva2 = ctypes.WinDLL("dxva2", use_last_error=True)
+
+ULONG_PTR = ctypes.c_size_t
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                                     ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+
+class PHYSICAL_MONITOR(ctypes.Structure):
+    _fields_ = [("handle", wintypes.HANDLE), ("description", wintypes.WCHAR * 128)]
+
+
+class MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD), ("szDevice", wintypes.WCHAR * 32)]
+
+
+class DISPLAY_DEVICEW(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("DeviceName", wintypes.WCHAR * 32), ("DeviceString", wintypes.WCHAR * 128),
+                ("StateFlags", wintypes.DWORD), ("DeviceID", wintypes.WCHAR * 128), ("DeviceKey", wintypes.WCHAR * 128)]
+
+
+def _sig(fn, restype, *argtypes):
+    fn.restype = restype
+    fn.argtypes = argtypes
+
+
+_sig(user32.keybd_event, None, ctypes.c_ubyte, ctypes.c_ubyte, wintypes.DWORD, ULONG_PTR)
+_sig(user32.mouse_event, None, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ULONG_PTR)
+_sig(user32.MapVirtualKeyW, wintypes.UINT, wintypes.UINT, wintypes.UINT)
+_sig(user32.EnumWindows, wintypes.BOOL, WNDENUMPROC, wintypes.LPARAM)
+_sig(user32.GetWindowTextLengthW, ctypes.c_int, wintypes.HWND)
+_sig(user32.GetWindowTextW, ctypes.c_int, wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+_sig(user32.IsWindowVisible, wintypes.BOOL, wintypes.HWND)
+_sig(user32.IsIconic, wintypes.BOOL, wintypes.HWND)
+_sig(user32.GetForegroundWindow, wintypes.HWND)
+_sig(user32.SetForegroundWindow, wintypes.BOOL, wintypes.HWND)
+_sig(user32.BringWindowToTop, wintypes.BOOL, wintypes.HWND)
+_sig(user32.ShowWindow, wintypes.BOOL, wintypes.HWND, ctypes.c_int)
+_sig(user32.GetWindowThreadProcessId, wintypes.DWORD, wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+_sig(user32.AttachThreadInput, wintypes.BOOL, wintypes.DWORD, wintypes.DWORD, wintypes.BOOL)
+_sig(user32.PostMessageW, wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+_sig(kernel32.GetCurrentThreadId, wintypes.DWORD)
+_sig(kernel32.SetThreadExecutionState, wintypes.DWORD, wintypes.DWORD)
+_sig(powrprof.SetSuspendState, wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN)
+_sig(user32.EnumDisplayMonitors, wintypes.BOOL, wintypes.HDC, ctypes.POINTER(wintypes.RECT), MONITORENUMPROC,
+     wintypes.LPARAM)
+_sig(user32.GetMonitorInfoW, wintypes.BOOL, wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW))
+_sig(user32.EnumDisplayDevicesW, wintypes.BOOL, wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(DISPLAY_DEVICEW),
+     wintypes.DWORD)
+_sig(dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR, wintypes.BOOL, wintypes.HMONITOR, ctypes.POINTER(wintypes.DWORD))
+_sig(dxva2.GetPhysicalMonitorsFromHMONITOR, wintypes.BOOL, wintypes.HMONITOR, wintypes.DWORD,
+     ctypes.POINTER(PHYSICAL_MONITOR))
+_sig(dxva2.DestroyPhysicalMonitor, wintypes.BOOL, wintypes.HANDLE)
+_sig(dxva2.GetVCPFeatureAndVCPFeatureReply, wintypes.BOOL, wintypes.HANDLE, ctypes.c_ubyte, ctypes.c_void_p,
+     ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD))
+_sig(dxva2.SetVCPFeature, wintypes.BOOL, wintypes.HANDLE, ctypes.c_ubyte, wintypes.DWORD)
+
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_KEYUP = 0x0002
+VK_SHIFT = 0x10
+VK_MENU = 0x12  # Alt
+SW_RESTORE = 9
+HWND_BROADCAST = 0xFFFF
+WM_SYSCOMMAND = 0x0112
+SC_MONITORPOWER = 0xF170
+MOUSEEVENTF_MOVE = 0x0001
+ES_SYSTEM_REQUIRED = 0x00000001
+ES_DISPLAY_REQUIRED = 0x00000002
+ES_CONTINUOUS = 0x80000000
+EDD_GET_DEVICE_INTERFACE_NAME = 0x00000001
+VCP_BRIGHTNESS = 0x10
+CREATE_NO_WINDOW = 0x08000000
+
+# Медіаклавіші й гучність (як на мультимедійній клавіатурі)
+MEDIA_KEYS = {
+    "media_play_pause": 0xB3,
+    "media_next": 0xB0,
+    "media_prev": 0xB1,
+    "vol_up": 0xAF,
+    "vol_down": 0xAE,
+    "vol_mute": 0xAD,
+}
+
+# Гарячі клавіші YouTube: (віртуальна клавіша, з Shift?)
+YT_KEYS = {
+    "yt_back": (ord("J"), False),      # −10 с
+    "yt_forward": (ord("L"), False),   # +10 с
+    "yt_fullscreen": (ord("F"), False),
+    "yt_captions": (ord("C"), False),
+    "yt_slower": (0xBC, True),         # Shift + ,  →  «<»
+    "yt_faster": (0xBE, True),         # Shift + .  →  «>»
+}
+
+
+def _key(vk: int, up: bool = False, extended: bool = False) -> None:
+    scan = user32.MapVirtualKeyW(vk, 0) & 0xFF
+    flags = (KEYEVENTF_EXTENDEDKEY if extended else 0) | (KEYEVENTF_KEYUP if up else 0)
+    user32.keybd_event(vk, scan, flags, 0)
+
+
+def tap(vk: int, extended: bool = False, shift: bool = False) -> None:
+    if shift:
+        _key(VK_SHIFT)
+        time.sleep(0.01)
+    _key(vk, extended=extended)
+    time.sleep(0.01)
+    _key(vk, up=True, extended=extended)
+    if shift:
+        time.sleep(0.01)
+        _key(VK_SHIFT, up=True)
+
+
+def _title(hwnd) -> str:
+    n = user32.GetWindowTextLengthW(hwnd)
+    if n <= 0:
+        return ""
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def _is_youtube(title: str) -> bool:
+    return "YouTube" in title
+
+
+def find_youtube_window():
+    """Вікно браузера, в якому зараз активна вкладка YouTube (спершу — поточне вікно)."""
+    fg = user32.GetForegroundWindow()
+    if fg and _is_youtube(_title(fg)):
+        return fg
+    found = []
+
+    def on_window(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd) and _is_youtube(_title(hwnd)):
+            found.append(hwnd)
+            return False  # перше знайдене — найближче до верху
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(on_window), 0)
+    return found[0] if found else None
+
+
+def _wait_foreground(hwnd, timeout: float = 0.3) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if user32.GetForegroundWindow() == hwnd:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def focus(hwnd) -> bool:
+    """Вивести вікно наперед. Windows цього не любить, тож пробуємо кількома способами."""
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    if user32.SetForegroundWindow(hwnd) and _wait_foreground(hwnd):
+        return True
+
+    fg = user32.GetForegroundWindow()
+    fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    me = kernel32.GetCurrentThreadId()
+    if fg_thread and fg_thread != me:
+        user32.AttachThreadInput(me, fg_thread, True)
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            user32.AttachThreadInput(me, fg_thread, False)
+        if _wait_foreground(hwnd):
+            return True
+
+    # Подвійне натискання Alt знімає блокування перемикання вікон і не відкриває меню.
+    for _ in range(2):
+        _key(VK_MENU)
+        _key(VK_MENU, up=True)
+    user32.SetForegroundWindow(hwnd)
+    return _wait_foreground(hwnd)
+
+
+def monitor_off() -> None:
+    user32.PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2)
+
+
+def monitor_on() -> None:
+    kernel32.SetThreadExecutionState(ES_DISPLAY_REQUIRED)
+    user32.mouse_event(MOUSEEVENTF_MOVE, 0, 1, 0, 0)
+    user32.mouse_event(MOUSEEVENTF_MOVE, 0, ctypes.c_uint32(-1).value, 0, 0)
+    user32.PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, -1)
+
+
+def suspend() -> None:
+    # (не гібернація, force ігнорується, пробудження таймерами дозволене)
+    if not powrprof.SetSuspendState(False, False, False):
+        raise ControlError(f"Windows не дав приспати ПК (код {ctypes.get_last_error()})")
+
+
+# ---------------------------------------------------------------- яскравість
+
+def _hmonitors() -> list:
+    found = []
+
+    def on_monitor(hmon, _hdc, _rect, _lparam):
+        found.append(hmon)
+        return True
+
+    user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(on_monitor), 0)
+    return found
+
+
+def _edid_name(edid: bytes) -> str | None:
+    """Назва моделі з EDID: дескриптор 0xFC у одному з чотирьох 18-байтових блоків."""
+    for offset in (54, 72, 90, 108):
+        block = edid[offset:offset + 18]
+        if len(block) == 18 and block[:3] == b"\0\0\0" and block[3] == 0xFC:
+            return block[5:].split(b"\n")[0].decode("cp437", "ignore").strip() or None
+    return None
+
+
+def _monitor_name(hmon, index: int) -> str | None:
+    info = MONITORINFOEXW()
+    info.cbSize = ctypes.sizeof(info)
+    if not user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+        return None
+    dev = DISPLAY_DEVICEW()
+    dev.cb = ctypes.sizeof(dev)
+    if not user32.EnumDisplayDevicesW(info.szDevice, index, ctypes.byref(dev), EDD_GET_DEVICE_INTERFACE_NAME):
+        return None
+    # DeviceID: \\?\DISPLAY#DEL40F6#5&2a3b&0&UID4353#{...} → розділ реєстру з EDID цього монітора
+    parts = dev.DeviceID.split("#")
+    if len(parts) >= 3:
+        key = rf"SYSTEM\CurrentControlSet\Enum\DISPLAY\{parts[1]}\{parts[2]}\Device Parameters"
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+                name = _edid_name(bytes(winreg.QueryValueEx(k, "EDID")[0]))
+            if name:
+                return name
+        except OSError:
+            pass
+    text = dev.DeviceString.strip()
+    return text if text and "PnP" not in text else None
+
+
+def _powershell(command: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                          capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
+                          creationflags=CREATE_NO_WINDOW)
+
+
+def _laptop_brightness() -> int | None:
+    """Яскравість вбудованого екрана ноутбука (WMI). None — такого екрана немає."""
+    try:
+        out = _powershell("(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness "
+                          "-ErrorAction Stop | Select-Object -First 1).CurrentBrightness").stdout.strip()
+        return int(out) if out.isdigit() else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+class WinBrightness:
+    """Зовнішні монітори — DDC/CI через системну dxva2.dll, екран ноутбука — WMI."""
+
+    def __init__(self) -> None:
+        self._monitors: list[dict] = []
+        self._visible: list[dict] = []  # те, що бачить телефон (індекси повзунків)
+        self._listed_at = 0.0
+        self._laptop: bool | None = None
+
+    def thread_init(self) -> None:
+        pass
+
+    def _release(self) -> None:
+        for m in self._monitors:
+            if m["kind"] == "ddc":
+                dxva2.DestroyPhysicalMonitor(m["handle"])
+        self._monitors = []
+
+    def _enumerate(self) -> list[dict]:
+        self._release()
+        monitors = []
+        for hmon in _hmonitors():
+            count = wintypes.DWORD()
+            if not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, ctypes.byref(count)) or not count.value:
+                continue
+            physical = (PHYSICAL_MONITOR * count.value)()
+            if not dxva2.GetPhysicalMonitorsFromHMONITOR(hmon, count.value, physical):
+                continue
+            for i, pm in enumerate(physical):
+                name = _monitor_name(hmon, i) or pm.description.strip()
+                if not name or "PnP" in name:
+                    name = f"Монітор {len(monitors) + 1}"
+                monitors.append({"kind": "ddc", "handle": pm.handle, "name": name, "max": 100})
+        if self._laptop is None:
+            self._laptop = _laptop_brightness() is not None
+        if self._laptop:
+            monitors.insert(0, {"kind": "laptop", "name": "Екран ноутбука"})
+        self._monitors = monitors
+        self._listed_at = time.monotonic()
+        return monitors
+
+    def _list(self) -> list[dict]:
+        if not self._monitors or time.monotonic() - self._listed_at > 30:
+            return self._enumerate()
+        return self._monitors
+
+    def _read(self, m: dict) -> int | None:
+        if m["kind"] == "laptop":
+            return _laptop_brightness()
+        current, maximum = wintypes.DWORD(), wintypes.DWORD()
+        for attempt in range(2):  # DDC/CI іноді не відповідає з першого разу
+            if dxva2.GetVCPFeatureAndVCPFeatureReply(m["handle"], VCP_BRIGHTNESS, None,
+                                                     ctypes.byref(current), ctypes.byref(maximum)):
+                m["max"] = maximum.value or 100
+                return round(current.value * 100 / m["max"])
+            time.sleep(0.05)
+        return None
+
+    def monitors(self) -> list[dict]:
+        listed = [(m, self._read(m)) for m in self._list()]
+        if self._laptop:  # на ноутбуці вбудований екран DDC/CI не має — ховаємо його зайвий дубль
+            listed = [(m, v) for m, v in listed if m["kind"] == "laptop" or v is not None]
+        self._visible = [m for m, _ in listed]
+        return [{"index": i, "name": m["name"], "brightness": v} for i, (m, v) in enumerate(listed)]
+
+    def set_brightness(self, display: int | None, value: int) -> None:
+        visible = self._visible or self._list()
+        targets = visible if display is None else visible[display:display + 1]
+        for m in targets:
+            if m["kind"] == "laptop":
+                if _powershell("Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | "
+                               f"Invoke-CimMethod -MethodName WmiSetBrightness "
+                               f"-Arguments @{{Timeout=[uint32]0; Brightness=[byte]{int(value)}}} | Out-Null"
+                               ).returncode:
+                    raise ControlError("Не вдалося змінити яскравість екрана ноутбука")
+            elif not dxva2.SetVCPFeature(m["handle"], VCP_BRIGHTNESS, round(value * m["max"] / 100)):
+                time.sleep(0.05)
+                if not dxva2.SetVCPFeature(m["handle"], VCP_BRIGHTNESS, round(value * m["max"] / 100)):
+                    raise ControlError(f"«{m['name']}» не відповідає. Увімкни DDC/CI в меню монітора.")
+
+
+# ---------------------------------------------------------------- не засинати, поки є телефон
+
+class KeepAwake:
+    """Поки телефоном керують ПК (і ще трохи після), Windows не засинає за бездіяльністю,
+    інакше пульт на телефоні раптом «не відповідає». Екран при цьому гасне як завжди.
+    Стан діє для потоку, який його встановив, тому все робить окремий потік."""
+
+    def __init__(self) -> None:
+        self._cv = threading.Condition()
+        self._until = 0.0
+        self._quiet_until = 0.0
+        self._thread: threading.Thread | None = None
+
+    def extend(self, seconds: float) -> None:
+        with self._cv:
+            if time.time() < self._quiet_until:  # щойно попросили приспати ПК — не заважаємо
+                return
+            self._until = max(self._until, time.time() + seconds)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="keep-awake", daemon=True)
+                self._thread.start()
+            self._cv.notify()
+
+    def clear(self) -> None:
+        with self._cv:
+            self._until = 0.0
+            self._quiet_until = time.time() + 30
+            self._cv.notify()
+
+    def _run(self) -> None:
+        active = False
+        with self._cv:
+            while True:
+                left = self._until - time.time()
+                if left > 0 and not active:
+                    active = bool(kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED))
+                elif left <= 0 and active:
+                    kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+                    active = False
+                self._cv.wait(min(left, 60) if left > 0 else None)
+
+
+# ---------------------------------------------------------------- допоміжне
+
+def _later(seconds: float, fn) -> None:
+    """Виконати трохи згодом, щоб телефон устиг отримати відповідь."""
+
+    def run():
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            log("Помилка:", e)
+
+    t = threading.Timer(seconds, run)
+    t.daemon = True
+    t.start()
+
+
+class WindowsBackend(WinBrightness):
+    name = "Windows"
+    os_id = "windows"
+    demo = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._input_lock = threading.Lock()  # щоб натискання з різних запитів не змішувались
+        self._awake = KeepAwake()
+
+    def keep_awake(self, seconds: float) -> None:
+        self._awake.extend(seconds)
+
+    def warnings(self) -> list[str]:
+        return []
+
+    def action(self, name: str, times: int = 1) -> None:
+        with self._input_lock:
+            if name in MEDIA_KEYS:
+                for i in range(times):
+                    if i:
+                        time.sleep(0.03)
+                    tap(MEDIA_KEYS[name], extended=True)
+                return
+
+            if name in YT_KEYS:
+                hwnd = find_youtube_window()
+                if not hwnd:
+                    raise ControlError("Не бачу YouTube. Відкрий його в браузері: вкладка з YouTube має бути активною.")
+                if not focus(hwnd):
+                    raise ControlError("Не вдалося перемкнутися на вікно з YouTube.")
+                time.sleep(0.05)
+                vk, shift = YT_KEYS[name]
+                tap(vk, shift=shift)
+                return
+
+        if name == "screen_off":
+            _later(0.3, monitor_off)
+        elif name == "screen_on":
+            monitor_on()
+        elif name == "sleep_now":
+            self._awake.clear()
+            _later(1.0, suspend)
+        else:
+            raise ControlError("Невідома дія")

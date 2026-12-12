@@ -1,0 +1,11 @@
+# дані конкретного ПК
+config.json
+server.log
+# пароль до ключа підпису Android (на GitHub — секрет PULT_KEYSTORE_PASSWORD)
+android/keystore-password.txt
+# збірки
+build/
+dist/
+web/pult.apk
+__pycache__/
+*.pyc

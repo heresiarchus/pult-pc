@@ -1,0 +1,351 @@
+"""Керування Linux (Debian/Ubuntu з GNOME, Wayland або X11).
+
+- медіа й перемотка — через MPRIS (D-Bus), тож працює без фокуса на браузері;
+- гучність — wpctl (PipeWire) або pactl;
+- яскравість — ddcutil (зовнішні монітори, DDC/CI) і logind (екран ноутбука);
+- гарячі клавіші YouTube — віртуальна клавіатура /dev/uinput (працює і на Wayland);
+- екран — Mutter (GNOME), сон — systemctl suspend.
+Сторонні Python-пакети не потрібні; системні — ставить install-linux.sh.
+"""
+from __future__ import annotations
+
+import fcntl
+import glob
+import os
+import re
+import shutil
+import struct
+import subprocess
+import threading
+import time
+
+from controls import ControlError, log
+
+MPRIS_PATH = "/org/mpris/MediaPlayer2"
+MPRIS_PLAYER = "org.mpris.MediaPlayer2.Player"
+BROWSER_HINTS = ("chrom", "firefox", "brave", "vivaldi", "opera", "edge", "librewolf", "zen", "yandex")
+
+
+def run(args: list[str], timeout: float = 5, check: bool = True) -> str:
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        raise ControlError(f"Не встановлено програму {args[0]}. Запусти install-linux.sh.") from None
+    except subprocess.TimeoutExpired:
+        raise ControlError(f"{args[0]} не відповідає") from None
+    if check and p.returncode != 0:
+        text = (p.stderr or p.stdout).strip()
+        raise ControlError(text.splitlines()[-1] if text else f"{args[0]}: помилка {p.returncode}")
+    return p.stdout
+
+
+def _later(seconds: float, fn) -> None:
+    def go():
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            log("Помилка:", e)
+
+    t = threading.Timer(seconds, go)
+    t.daemon = True
+    t.start()
+
+
+# ---------------------------------------------------------------- MPRIS (D-Bus)
+
+def _is_browser(bus_name: str) -> bool:
+    return any(h in bus_name.lower() for h in BROWSER_HINTS)
+
+
+def mpris_players() -> list[str]:
+    out = run(["busctl", "--user", "list", "--no-legend", "--no-pager"], check=False)
+    players = []
+    for line in out.splitlines():
+        parts = line.split()
+        # друга колонка — PID; «-» означає, що програма не запущена
+        if len(parts) > 1 and parts[0].startswith("org.mpris.MediaPlayer2.") and parts[1] != "-":
+            players.append(parts[0])
+    return players
+
+
+def mpris_prop(player: str, prop: str):
+    out = run(["busctl", "--user", "get-property", player, MPRIS_PATH, MPRIS_PLAYER, prop],
+              timeout=2, check=False).strip()
+    if out.startswith("s "):
+        return out[2:].strip('"')
+    if out.startswith("b "):
+        return out[2:] == "true"
+    return None
+
+
+def mpris_call(player: str, method: str, *args: str) -> None:
+    run(["busctl", "--user", "call", player, MPRIS_PATH, MPRIS_PLAYER, method, *args], timeout=3)
+
+
+def pick_player() -> str | None:
+    """Плеєр, яким керувати: спершу той, що грає; за рівних — браузер (YouTube)."""
+    players = mpris_players()
+    if not players:
+        return None
+    rank = {"Playing": 2, "Paused": 1}
+    return max(players, key=lambda p: (rank.get(mpris_prop(p, "PlaybackStatus"), 0), _is_browser(p)))
+
+
+# ---------------------------------------------------------------- віртуальна клавіатура
+
+EV_SYN, EV_KEY, SYN_REPORT = 0x00, 0x01, 0
+UI_SET_EVBIT, UI_SET_KEYBIT = 0x40045564, 0x40045565
+UI_DEV_CREATE = 0x5501
+BUS_VIRTUAL = 0x06
+
+KEY_LEFTSHIFT = 42
+KEY_F, KEY_J, KEY_L, KEY_C, KEY_COMMA, KEY_DOT = 33, 36, 38, 46, 51, 52
+KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
+KEY_NEXTSONG, KEY_PLAYPAUSE, KEY_PREVIOUSSONG = 163, 164, 165
+
+MEDIA_KEYS = {
+    "media_play_pause": KEY_PLAYPAUSE, "media_next": KEY_NEXTSONG, "media_prev": KEY_PREVIOUSSONG,
+    "vol_up": KEY_VOLUMEUP, "vol_down": KEY_VOLUMEDOWN, "vol_mute": KEY_MUTE,
+}
+YT_KEYS = {
+    "yt_back": (KEY_J, False), "yt_forward": (KEY_L, False),
+    "yt_fullscreen": (KEY_F, False), "yt_captions": (KEY_C, False),
+    "yt_slower": (KEY_COMMA, True), "yt_faster": (KEY_DOT, True),
+}
+
+
+class VirtualKeyboard:
+    """Клавіатура через /dev/uinput: система бачить її як справжню, тож працює і на Wayland."""
+
+    def __init__(self) -> None:
+        self._fd: int | None = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def available() -> bool:
+        return os.access("/dev/uinput", os.W_OK)
+
+    def _open(self) -> int:
+        if self._fd is not None:
+            return self._fd
+        try:
+            fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:
+            raise ControlError("Немає доступу до віртуальної клавіатури. Запусти install-linux.sh, "
+                               "потім вийди з системи й зайди знову.") from None
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_SYN)
+        for key in {KEY_LEFTSHIFT, *MEDIA_KEYS.values(), *(k for k, _ in YT_KEYS.values())}:
+            fcntl.ioctl(fd, UI_SET_KEYBIT, key)
+        # struct uinput_user_dev: name[80], input_id, ff_effects_max, abs*[64]×4
+        os.write(fd, struct.pack("80sHHHHI256i", b"PC Remote keyboard", BUS_VIRTUAL, 0x1209, 0x5052, 1, 0,
+                                 *([0] * 256)))
+        fcntl.ioctl(fd, UI_DEV_CREATE)
+        time.sleep(0.7)  # дати системі помітити нову клавіатуру
+        self._fd = fd
+        return fd
+
+    def _emit(self, fd: int, etype: int, code: int, value: int) -> None:
+        os.write(fd, struct.pack("llHHi", 0, 0, etype, code, value))
+
+    def tap(self, key: int, shift: bool = False) -> None:
+        with self._lock:
+            fd = self._open()
+            if shift:
+                self._emit(fd, EV_KEY, KEY_LEFTSHIFT, 1)
+                self._emit(fd, EV_SYN, SYN_REPORT, 0)
+            self._emit(fd, EV_KEY, key, 1)
+            self._emit(fd, EV_SYN, SYN_REPORT, 0)
+            time.sleep(0.015)
+            self._emit(fd, EV_KEY, key, 0)
+            self._emit(fd, EV_SYN, SYN_REPORT, 0)
+            if shift:
+                self._emit(fd, EV_KEY, KEY_LEFTSHIFT, 0)
+                self._emit(fd, EV_SYN, SYN_REPORT, 0)
+
+
+# ---------------------------------------------------------------- яскравість
+
+class LinuxBrightness:
+    """Зовнішні монітори — ddcutil (DDC/CI), екран ноутбука — /sys/class/backlight + logind."""
+
+    def __init__(self) -> None:
+        self._displays: list[dict] | None = None
+        self._detected_at = 0.0
+        self._ddc_max: dict[str, int] = {}
+
+    def thread_init(self) -> None:
+        pass
+
+    def _detect(self) -> list[dict]:
+        displays = []
+        for path in sorted(glob.glob("/sys/class/backlight/*")):
+            displays.append({"kind": "backlight", "path": path, "dev": os.path.basename(path),
+                             "name": "Екран ноутбука"})
+        if shutil.which("ddcutil"):
+            out = run(["ddcutil", "detect", "--brief"], timeout=30, check=False)
+            for block in re.split(r"\n(?=\S)", out):
+                if not block.startswith("Display "):
+                    continue  # «Invalid display» — монітор без DDC/CI
+                bus = re.search(r"/dev/i2c-(\d+)", block)
+                if not bus:
+                    continue
+                name = "Монітор"
+                mon = re.search(r"Monitor:\s*(.+)", block)
+                if mon:
+                    parts = [p.strip() for p in mon.group(1).split(":")]
+                    name = parts[1] if len(parts) > 1 and parts[1] else parts[0] or name
+                displays.append({"kind": "ddc", "bus": bus.group(1), "name": name})
+        return displays
+
+    def _list(self) -> list[dict]:
+        now = time.monotonic()
+        if self._displays is None or now - self._detected_at > 300:
+            self._displays = self._detect()
+            self._detected_at = now
+        return self._displays
+
+    def _get(self, d: dict) -> int | None:
+        try:
+            if d["kind"] == "backlight":
+                cur = int(open(os.path.join(d["path"], "brightness")).read())
+                top = int(open(os.path.join(d["path"], "max_brightness")).read())
+                return round(cur * 100 / top) if top else None
+            out = run(["ddcutil", "--bus", d["bus"], "getvcp", "10", "--brief"], timeout=10)
+            m = re.search(r"VCP\s+10\s+C\s+(\d+)\s+(\d+)", out)
+            if not m:
+                return None
+            cur, top = int(m.group(1)), int(m.group(2)) or 100
+            self._ddc_max[d["bus"]] = top
+            return round(cur * 100 / top)
+        except (OSError, ValueError, ControlError):
+            return None
+
+    def monitors(self) -> list[dict]:
+        displays = self._list()
+        if not displays:
+            if not shutil.which("ddcutil"):
+                raise ControlError("Для яскравості потрібен ddcutil. Запусти install-linux.sh.")
+            raise ControlError("Монітор не відповідає по DDC/CI. Увімкни DDC/CI в меню монітора "
+                               "й перевір, що запускав install-linux.sh.")
+        return [{"index": i, "name": d["name"], "brightness": self._get(d)} for i, d in enumerate(displays)]
+
+    def set_brightness(self, display: int | None, value: int) -> None:
+        displays = self._list()
+        targets = displays if display is None else displays[display:display + 1]
+        for d in targets:
+            if d["kind"] == "backlight":
+                top = int(open(os.path.join(d["path"], "max_brightness")).read())
+                raw = max(1, round(value * top / 100))  # 0 на ноутбуці часто повністю гасить підсвітку
+                try:
+                    run(["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                         "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", d["dev"], str(raw)])
+                except ControlError:
+                    with open(os.path.join(d["path"], "brightness"), "w") as f:
+                        f.write(str(raw))
+            else:
+                top = self._ddc_max.get(d["bus"], 100)
+                run(["ddcutil", "--bus", d["bus"], "setvcp", "10", str(round(value * top / 100)), "--noverify"],
+                    timeout=10)
+
+
+# ---------------------------------------------------------------- усе разом
+
+class LinuxBackend(LinuxBrightness):
+    name = "Linux"
+    os_id = "linux"
+    demo = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.keyboard = VirtualKeyboard()
+
+    def warnings(self) -> list[str]:
+        notes = []
+        if not shutil.which("busctl"):
+            notes.append("Не знайдено busctl (systemd): кнопки відтворення не працюватимуть.")
+        if not self.keyboard.available():
+            notes.append("Кнопки YouTube «на весь екран», «субтитри» і «швидкість» запрацюють після "
+                         "install-linux.sh і повторного входу в систему.")
+        return notes
+
+    def action(self, name: str, times: int = 1) -> None:
+        if name in ("media_play_pause", "media_next", "media_prev"):
+            player = pick_player()
+            if player:
+                mpris_call(player, {"media_play_pause": "PlayPause", "media_next": "Next",
+                                    "media_prev": "Previous"}[name])
+            elif self.keyboard.available():
+                self.keyboard.tap(MEDIA_KEYS[name])
+            else:
+                raise ControlError("Не бачу жодного плеєра. Увімкни відео в браузері.")
+        elif name in ("vol_up", "vol_down", "vol_mute"):
+            self._volume(name, times)
+        elif name in ("yt_back", "yt_forward"):
+            player = pick_player()
+            if player and _is_browser(player) and mpris_prop(player, "CanSeek") is True:
+                try:  # перемотка через MPRIS не потребує, щоб браузер був активним вікном
+                    mpris_call(player, "Seek", "x", str(10_000_000 if name == "yt_forward" else -10_000_000))
+                    return
+                except ControlError:
+                    pass
+            self._youtube_key(name)
+        elif name in YT_KEYS:
+            self._youtube_key(name)
+        elif name == "screen_off":
+            self._screen_off()
+        elif name == "screen_on":
+            self._screen_on()
+        elif name == "sleep_now":
+            _later(1.0, lambda: run(["systemctl", "suspend"]))
+        else:
+            raise ControlError("Невідома дія")
+
+    def _youtube_key(self, name: str) -> None:
+        if not any(_is_browser(p) for p in mpris_players()):
+            raise ControlError("Не бачу відео в браузері. Відкрий YouTube і увімкни відео.")
+        key, shift = YT_KEYS[name]
+        self.keyboard.tap(key, shift=shift)
+
+    def _volume(self, name: str, times: int) -> None:
+        step = 2 * times
+        if shutil.which("wpctl"):
+            if name == "vol_mute":
+                run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+                return
+            arg = f"{step}%{'+' if name == 'vol_up' else '-'}"
+            try:
+                run(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", arg])
+            except ControlError:  # старий wpctl без -l
+                run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", arg])
+        elif shutil.which("pactl"):
+            if name == "vol_mute":
+                run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+            else:
+                run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{'+' if name == 'vol_up' else '-'}{step}%"])
+        else:
+            for _ in range(times):
+                self.keyboard.tap(MEDIA_KEYS[name])
+
+    @staticmethod
+    def _power_save(mode: int) -> None:
+        run(["busctl", "--user", "set-property", "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+             "org.gnome.Mutter.DisplayConfig", "PowerSaveMode", "i", str(mode)])
+
+    def _screen_off(self) -> None:
+        try:
+            self._power_save(3)
+        except ControlError:
+            try:  # не GNOME: хоча б заставка (може заблокувати екран)
+                run(["busctl", "--user", "call", "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
+                     "org.freedesktop.ScreenSaver", "SetActive", "b", "true"])
+            except ControlError:
+                raise ControlError("Не вдалося вимкнути екран: це працює в GNOME.") from None
+
+    def _screen_on(self) -> None:
+        try:
+            self._power_save(0)
+        except ControlError as e:
+            log("Mutter:", e)
+        run(["busctl", "--user", "call", "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
+             "org.gnome.ScreenSaver", "SetActive", "b", "false"], check=False)

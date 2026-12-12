@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0e1014">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Пульт">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Пульт ПК</title>
+<style>
+  :root {
+    --bg: #0e1014; --card: #171a21; --btn: #232733; --btn-hi: #313748;
+    --text: #eef0f5; --muted: #8a90a0; --accent: #ffb547; --on-accent: #241800;
+    --ok: #3ecf8e; --bad: #ff6b6b; color-scheme: dark;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); overscroll-behavior: none; }
+  body {
+    font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: max(12px, env(safe-area-inset-top)) 14px max(28px, env(safe-area-inset-bottom));
+    max-width: 520px; margin: 0 auto;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
+  }
+  .top { margin: 4px 0 14px; }
+  .pc-btn {
+    width: 100%; display: flex; align-items: center; gap: 12px; border: 0; margin: 0; cursor: pointer;
+    background: var(--card); color: var(--text); border-radius: 20px; padding: 10px 14px 10px 10px; font: inherit; text-align: left;
+  }
+  .pc-btn:active { background: var(--btn); }
+  .pc-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .pc-text b { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc-text small { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chev { width: 20px; height: 20px; color: var(--muted); flex: none; }
+  .os {
+    position: relative; flex: none; width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center;
+    background: var(--btn); color: var(--text); font-size: 10.5px; font-weight: 700; letter-spacing: .03em;
+  }
+  .os svg { width: 22px; height: 22px; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--muted); }
+  .os .dot { position: absolute; right: -3px; bottom: -3px; border: 2.5px solid var(--card); width: 14px; height: 14px; }
+  .dot.ok { background: var(--ok); }
+  .dot.off { background: var(--bad); }
+  .dot.auth, .dot.other { background: var(--accent); }
+
+  .banner { background: #3a2a10; color: #ffd9a0; border-radius: 16px; padding: 12px 14px; margin-bottom: 14px; font-size: 15px; }
+  .banner.info { background: #172436; color: #cfe2ff; }
+  .banner p { margin: 0; }
+  .banner ul { margin: 0; padding-left: 18px; }
+  .merge-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .merge-actions .btn { flex: 1 1 auto; min-height: 42px; background: #24364f; color: #fff; }
+  .merge-actions .btn.ghost { background: transparent; color: #9fb6d6; flex: 0 0 auto; }
+  .merge-actions a.btn { display: grid; place-items: center; text-decoration: none; }
+  .banner .note { margin-top: 8px; font-size: 13.5px; opacity: .85; }
+  .banner .note.err { color: #ffb4b4; opacity: 1; }
+  .banner ul.notes { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
+  .banner .upd-progress { display: flex; align-items: center; gap: 10px; }
+  .banner .upd-progress::before { content: ""; flex: none; width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid #9fb6d6; border-top-color: transparent; animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .versions { margin-top: 18px; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+  .versions p { margin: 0; }
+  .link-btn { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 600; padding: 6px 0; cursor: pointer; }
+  .link-btn:disabled { opacity: .6; }
+  .toggle { display: flex; align-items: center; gap: 12px; margin-top: 16px; font-size: 15px; color: var(--text); }
+  .toggle input { flex: none; width: 22px; height: 22px; accent-color: var(--accent); }
+
+  .sheet { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-end; justify-content: center; }
+  .sheet-bg { position: absolute; inset: 0; background: rgba(0,0,0,.6); animation: fade .2s ease-out; }
+  .sheet-panel {
+    position: relative; width: 100%; max-width: 520px; max-height: 86vh; overflow: auto; overscroll-behavior: contain;
+    background: #12151b; border-radius: 26px 26px 0 0; padding: 10px 14px calc(22px + env(safe-area-inset-bottom));
+    animation: up .22s ease-out;
+  }
+  @keyframes up { from { transform: translateY(50px); opacity: 0; } }
+  @keyframes fade { from { opacity: 0; } }
+  .grip { width: 42px; height: 5px; border-radius: 3px; background: #3a3f4c; margin: 0 auto 12px; }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; margin: 0 4px 12px; }
+  .sheet-head h3 { margin: 0; font-size: 19px; }
+  .sheet h4 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 20px 4px 10px; font-weight: 600; }
+  .pc-list { display: flex; flex-direction: column; gap: 8px; }
+  .pc-row { display: flex; align-items: center; gap: 2px; background: var(--card); border-radius: 18px; padding: 4px 4px 4px 0; }
+  .pc-row.cur { box-shadow: inset 0 0 0 2px var(--accent); }
+  .pc-main {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 6px 8px 10px;
+    background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  .pc-main .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .pc-main b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc-main small { color: var(--muted); font-size: 12.5px; }
+  .icon-btn {
+    flex: none; width: 40px; height: 40px; border-radius: 12px; border: 0; background: transparent; color: var(--muted);
+    display: grid; place-items: center; cursor: pointer; padding: 0;
+  }
+  .icon-btn svg { width: 19px; height: 19px; }
+  .icon-btn:active { background: var(--btn); }
+  .add-link { margin-top: 14px; color: var(--muted); font-size: 14px; }
+  .add-link summary { cursor: pointer; padding: 6px 4px; }
+  .add-link form { display: flex; gap: 8px; margin-top: 8px; }
+  .add-link input {
+    flex: 1; min-width: 0; min-height: 46px; background: var(--btn); border: 0; border-radius: 14px; color: var(--text);
+    padding: 0 12px; font: inherit; font-size: 14px; user-select: text; -webkit-user-select: text;
+  }
+  .add-link .btn { min-height: 46px; padding: 0 16px; }
+  .card { background: var(--card); border-radius: 24px; padding: 16px; margin-bottom: 14px; }
+  h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em;
+       color: var(--muted); margin: 2px 2px 14px; font-weight: 600; }
+  h2 svg { width: 16px; height: 16px; }
+
+  .btn {
+    appearance: none; border: 0; margin: 0; background: var(--btn); color: var(--text); border-radius: 18px;
+    min-height: 58px; padding: 8px; font: inherit; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    transition: transform .08s ease, background-color .15s ease; cursor: pointer;
+  }
+  .btn:active, .btn.flash, .btn.held { transform: scale(.94); background: var(--btn-hi); }
+  .btn:disabled { opacity: .4; }
+  .btn svg { width: 26px; height: 26px; flex: none; }
+  .btn small { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+  .ico { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ico .f { fill: currentColor; stroke: none; }
+  .ico text { fill: currentColor; stroke: none; font: 700 7.5px system-ui, sans-serif; }
+
+  .media { display: grid; grid-template-columns: 1fr 1fr 1.35fr 1fr 1fr; gap: 10px; align-items: center; }
+  .media .btn { aspect-ratio: 1; min-height: 0; border-radius: 50%; padding: 0; }
+  .media .btn svg { width: 28px; height: 28px; }
+  .btn.play { background: var(--accent); color: var(--on-accent); }
+  .btn.play:active, .btn.play.flash { background: #ffc66e; }
+  .btn.play svg { width: 40px; height: 40px; }
+  .vol { display: grid; grid-template-columns: 1fr .8fr 1fr; gap: 10px; margin-top: 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 12px 2px 0; }
+  .hint.err { color: var(--bad); }
+
+  .mon { margin-bottom: 16px; }
+  .mon-head { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; margin: 0 4px 8px; color: var(--muted); }
+  .mon-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mon-val { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 52px; margin: 0;
+    border-radius: 16px; outline: none; cursor: pointer;
+    background: linear-gradient(90deg, rgba(255,181,71,.85) 0 var(--v, 50%), var(--btn) var(--v, 50%) 100%);
+  }
+  input[type=range]:disabled { opacity: .35; }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 6px; height: 30px; border-radius: 3px; background: #fff;
+    box-shadow: 0 0 0 4px rgba(0,0,0,.18);
+  }
+  input[type=range]::-moz-range-thumb { width: 6px; height: 30px; border: 0; border-radius: 3px; background: #fff; }
+  input[type=range]::-moz-range-track { background: transparent; }
+  .chips { display: flex; gap: 8px; }
+  .chip { flex: 1; min-height: 44px; border-radius: 14px; font-size: 14.5px; padding: 4px; }
+
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row2 .btn { flex-direction: row; gap: 8px; min-height: 54px; font-size: 15px; white-space: nowrap; }
+  .row2 .btn svg { width: 22px; height: 22px; }
+  .timer-head { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 4px 10px; font-size: 14px; }
+  .timer-head b { font-weight: 600; }
+  #timerInfo { color: var(--muted); }
+  #timerInfo.on { color: var(--accent); }
+  .btn.danger { width: 100%; margin-top: 12px; flex-direction: row; gap: 10px; min-height: 52px; color: #ffb3b3; }
+  .btn.danger svg { width: 22px; height: 22px; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translate(-50%, 16px);
+    background: #2b303c; color: var(--text); padding: 11px 16px; border-radius: 14px; font-size: 14.5px;
+    max-width: calc(100vw - 32px); width: max-content; text-align: center;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.err { background: #4a2024; color: #ffd0d0; }
+</style>
+</head>
+<body>
+<header class="top">
+  <button id="pcBtn" class="pc-btn" aria-haspopup="dialog" aria-label="Вибрати комп’ютер">
+    <span class="os" id="pcOs"></span>
+    <span class="pc-text"><b id="pcName">Пульт ПК</b><small id="pcSub">з’єднання…</small></span>
+    <svg class="chev ico" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+  </button>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+<div id="merge" class="banner info" hidden></div>
+<div id="appOffer" class="banner info" hidden></div>
+<div id="updateBox" class="banner info" hidden></div>
+<div id="warn" class="banner" hidden></div>
+
+<section class="card" aria-label="Відтворення">
+  <div class="media">
+    <button class="btn" data-act="media_prev" aria-label="Попереднє відео">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M6 6h2.2v12H6zM9.5 12 18 6v12z"/></svg>
+    </button>
+    <button class="btn" data-act="yt_back" aria-label="Назад на 10 секунд">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 3.5v4.5H8"/><text x="12.6" y="15.2" text-anchor="middle">10</text></svg>
+    </button>
+    <button class="btn play" data-act="media_play_pause" aria-label="Пауза або відтворення">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M3.5 6.2v11.6L12 12zM14 6.5h2.6v11H14zM18.6 6.5h2.6v11h-2.6z"/></svg>
+    </button>
+    <button class="btn" data-act="yt_forward" aria-label="Вперед на 10 секунд">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/><path d="M20.5 3.5v4.5H16"/><text x="11.4" y="15.2" text-anchor="middle">10</text></svg>
+    </button>
+    <button class="btn" data-act="media_next" aria-label="Наступне відео">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M15.8 6H18v12h-2.2zM6 6l8.5 6L6 18z"/></svg>
+    </button>
+  </div>
+  <div class="vol">
+    <button class="btn" data-act="vol_down" data-times="2" data-hold aria-label="Тихіше">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M3 9.5h3.5L11 5.5v13l-4.5-4H3z"/><path d="M15 9.5a3.6 3.6 0 0 1 0 5"/></svg>
+      <small>Тихіше</small>
+    </button>
+    <button class="btn" data-act="vol_mute" aria-label="Вимкнути звук">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M3 9.5h3.5L11 5.5v13l-4.5-4H3z"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>
+      <small>Без звуку</small>
+    </button>
+    <button class="btn" data-act="vol_up" data-times="2" data-hold aria-label="Гучніше">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M3 9.5h3.5L11 5.5v13l-4.5-4H3z"/><path d="M15 9.5a3.6 3.6 0 0 1 0 5M17.8 6.8a7.5 7.5 0 0 1 0 10.4"/></svg>
+      <small>Гучніше</small>
+    </button>
+  </div>
+  <p id="volHint" class="hint" hidden>Можна й кнопками гучності на телефоні.</p>
+</section>
+
+<section class="card" aria-label="Яскравість">
+  <h2><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>Яскравість</h2>
+  <div id="monitors"><p class="hint">Читаю монітори…</p></div>
+  <div class="chips" id="presets">
+    <button class="btn chip" data-b="0">0</button>
+    <button class="btn chip" data-b="25">25</button>
+    <button class="btn chip" data-b="50">50</button>
+    <button class="btn chip" data-b="75">75</button>
+    <button class="btn chip" data-b="100">100</button>
+  </div>
+</section>
+
+<section class="card" aria-label="YouTube">
+  <h2><svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path class="f" d="M10 9v6l5-3z"/></svg>YouTube</h2>
+  <div class="grid2">
+    <button class="btn" data-act="yt_fullscreen">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      <small>На весь екран</small>
+    </button>
+    <button class="btn" data-act="yt_captions">
+      <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="3"/><path d="M10.5 10.2a2.2 2.2 0 1 0 0 3.6M17 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>
+      <small>Субтитри</small>
+    </button>
+    <button class="btn" data-act="yt_slower">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+      <small>Повільніше</small>
+    </button>
+    <button class="btn" data-act="yt_faster">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+      <small>Швидше</small>
+    </button>
+  </div>
+  <p class="hint">Ці кнопки й перемотка натискають клавіші YouTube: вкладка з YouTube має бути відкрита й активна.</p>
+</section>
+
+<section class="card" aria-label="Екран і сон">
+  <h2><svg class="ico" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Екран і сон</h2>
+  <div class="row2">
+    <button class="btn" data-act="screen_off" data-toast="Екран вимкнено">
+      <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M4 2.5l16 16"/></svg>
+      Вимкнути екран
+    </button>
+    <button class="btn" data-act="screen_on">
+      <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      Увімкнути
+    </button>
+  </div>
+  <div class="timer-head"><b>Таймер сну ПК</b><span id="timerInfo">вимкнено</span></div>
+  <div class="chips" id="timer">
+    <button class="btn chip" data-min="15">15 хв</button>
+    <button class="btn chip" data-min="30">30 хв</button>
+    <button class="btn chip" data-min="60">1 год</button>
+    <button class="btn chip" data-min="90">1,5 год</button>
+    <button class="btn chip" data-min="0" id="timerCancel" hidden aria-label="Скасувати таймер">✕</button>
+  </div>
+  <button class="btn danger" id="sleepNow">
+    <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+    Приспати ПК зараз
+  </button>
+</section>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-panel" role="dialog" aria-label="Комп’ютери">
+    <div class="grip"></div>
+    <div class="sheet-head">
+      <h3>Комп’ютери</h3>
+      <button class="icon-btn" data-close aria-label="Закрити"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="pcList" class="pc-list"></div>
+    <div id="foundBox" hidden>
+      <h4>Знайдено в мережі</h4>
+      <div id="foundList" class="pc-list"></div>
+    </div>
+    <p class="hint" id="addHint">Щоб додати ще один ПК, запусти на ньому пульт і відскануй телефоном його QR-код.</p>
+    <details class="add-link">
+      <summary>Додати за посиланням</summary>
+      <form id="addForm">
+        <input id="addInput" type="url" inputmode="url" placeholder="http://192.168.1.20:8765/?k=…" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="btn">Додати</button>
+      </form>
+    </details>
+    <label id="volKeysRow" class="toggle" hidden><input type="checkbox" id="volKeys">Кнопки гучності телефона керують звуком ПК</label>
+    <div id="versionBox" class="versions"></div>
+  </div>
+</div>
+
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+const $ = (sel) => document.querySelector(sel);
+const LS_PCS = 'pcremote.pcs';
+const LS_CUR = 'pcremote.current';
+const OS_NAMES = { windows: 'Windows', linux: 'Linux', demo: 'демо' };
+const OS_ICONS = {
+  windows: '<svg class="ico" viewBox="0 0 24 24"><path class="f" d="M3 5.2 10.5 4v7.3H3zM12 3.8 21 2.5v8.8h-9zM3 12.7h7.5V20L3 18.8zM12 12.7h9v8.8L12 20.2z"/></svg>',
+  linux: '<svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M7 10l3 2.5L7 15M12.5 15.5H17"/></svg>',
+  demo: 'DEMO',
+  other: '<svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+};
+const STATUS_TEXT = {
+  ok: 'на зв’язку', off: 'не відповідає', auth: 'треба відсканувати QR ще раз',
+  other: 'зараз там інша система', wait: 'з’єднання…',
+};
+
+// ---------- список комп'ютерів (зберігається на телефоні)
+function validPc(p) {
+  return !!p && typeof p.id === 'string' && p.id.length > 0 && p.id.length <= 16
+    && typeof p.key === 'string' && p.key.length > 0 && p.key.length <= 64
+    && typeof p.base === 'string' && /^http:\/\/[\w.\-:\[\]]+$/.test(p.base);
+}
+function clean(p) {
+  const pc = { id: p.id, key: p.key, base: p.base, name: String(p.name || '').slice(0, 40), os: String(p.os || '').slice(0, 10) };
+  if (p.alias) pc.alias = String(p.alias).slice(0, 40);
+  return pc;
+}
+function loadPcs() {
+  try {
+    const list = JSON.parse(localStorage.getItem(LS_PCS) || '[]');
+    return Array.isArray(list) ? list.filter(validPc).map(clean) : [];
+  } catch (e) { return []; }
+}
+
+// ---------- застосунок для Android: той самий пульт, а запити до ПК робить сам застосунок
+// (так браузерні обмеження щодо локальної мережі не заважають), плюс кнопки гучності телефона.
+const APP = window.PultApp || null;
+const APP_PACKAGE = 'ua.pultpc.app';
+const LS_VOLKEYS = 'pcremote.volkeys';
+const LS_APPOFFER = 'pcremote.appoffer';
+const appWaiters = {};
+let appSeq = 0;
+window.__pultReply = (id, status, text) => {
+  const done = appWaiters[id];
+  delete appWaiters[id];
+  if (done) done(status, text);
+};
+function appRequest(url, key, body, ms) {
+  return new Promise((resolve, reject) => {
+    const id = String(++appSeq);
+    appWaiters[id] = (status, text) => (status ? resolve({ status, text }) : reject(new Error(text)));
+    APP.request(id, url, key || '', body === undefined ? null : JSON.stringify(body), ms);
+  });
+}
+// GET або POST (якщо є body); повертає { status, text }; помилка мережі чи тайм-аут — виняток
+async function http(url, key, body, ms) {
+  if (APP) return appRequest(url, key, body, ms);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  const headers = key ? { 'X-Key': key } : {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  try {
+    const res = await fetch(url, {
+      method: body !== undefined ? 'POST' : 'GET', headers, cache: 'no-store', signal: ctl.signal,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, text: await res.text() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let pcs = loadPcs();
+let currentId = localStorage.getItem(LS_CUR);
+const status = {};     // id → ok | off | auth | other | wait
+const otherName = {};  // id → яка система зараз відповідає за цією адресою (два ОС на одному ПК)
+let found = [];        // пульти в мережі, яких ще нема у списку
+
+function savePcs() {
+  localStorage.setItem(LS_PCS, JSON.stringify(pcs));
+  if (currentId) localStorage.setItem(LS_CUR, currentId); else localStorage.removeItem(LS_CUR);
+}
+function current() {
+  let pc = pcs.find((p) => p.id === currentId);
+  if (!pc && pcs.length) { pc = pcs[0]; currentId = pc.id; }
+  return pc || null;
+}
+function upsert(data) {  // true, якщо ПК новий
+  const pc = clean(data);
+  const i = pcs.findIndex((p) => p.id === pc.id);
+  if (i >= 0) {
+    const alias = pcs[i].alias;
+    pcs[i] = { ...pcs[i], ...pc };
+    if (alias) pcs[i].alias = alias;
+    savePcs();
+    return false;
+  }
+  pcs.push(pc);
+  savePcs();
+  return true;
+}
+const label = (pc) => pc.alias || pc.name || 'ПК';
+const host = (base) => base.replace(/^http:\/\//, '');
+
+// ---------- зв'язок з ПК
+class ApiError extends Error {
+  constructor(message, kind) { super(message); this.kind = kind; }
+}
+
+async function call(pc, path, body, ms = 7000) {
+  let res;
+  try {
+    res = await http(pc.base + path, pc.key, body, ms);
+  } catch (e) {
+    throw new ApiError(`«${label(pc)}» не відповідає. ПК увімкнений і в тій самій Wi-Fi мережі?`, 'off');
+  }
+  let data = {};
+  try { data = JSON.parse(res.text); } catch (e) { /* порожня відповідь */ }
+  if (res.status === 401) throw new ApiError(data.error || 'Ключ не підходить', 'auth');
+  if (res.status < 200 || res.status > 299 || data.ok === false) throw new ApiError(data.error || 'Помилка ' + res.status, 'fail');
+  return data;
+}
+
+async function api(path, body) {
+  const pc = current();
+  if (!pc) throw new ApiError('Спершу відскануй QR-код, який показує ПК', 'auth');
+  try {
+    const data = await call(pc, path, body);
+    setStatus(pc, 'ok');
+    return data;
+  } catch (e) {
+    if (e.kind === 'off' || e.kind === 'auth') setStatus(pc, e.kind);
+    throw e;
+  }
+}
+
+// чи підходить ключ і що це за ПК. Швидкий /api/ping, а не /api/state: стан чекає на яскравість
+// моніторів, а на ноутбуці її читання триває секунди — через це новий ПК не додавався.
+async function verify(base, key) {
+  const d = await call({ base, key }, '/api/ping', undefined, 6000);
+  return d.id ? d : call({ base, key }, '/api/state', undefined, 15000);  // пульт старішої версії
+}
+
+// чи відповідає ПК за своєю адресою (без ключа) і чи це той самий ПК
+async function probe(pc) {
+  try {
+    const d = JSON.parse((await http(pc.base + '/api/hello', '', undefined, 2500)).text);
+    if (d.id === pc.id) return 'ok';
+    otherName[pc.id] = d.name;
+    return 'other';
+  } catch (e) {
+    return 'off';
+  }
+}
+
+function subStatus(pc) {
+  const st = status[pc.id] || 'wait';
+  if (st === 'other' && otherName[pc.id]) return `зараз увімкнено «${otherName[pc.id]}»`;
+  return STATUS_TEXT[st];
+}
+
+function osBadge(el, os, st) {
+  el.classList.add('os');
+  el.innerHTML = OS_ICONS[os] || OS_ICONS.other;
+  if (st) {
+    const dot = document.createElement('i');
+    dot.className = 'dot ' + st;
+    el.append(dot);
+  }
+  return el;
+}
+
+function volumeKeysWanted() {
+  return localStorage.getItem(LS_VOLKEYS) !== 'off';
+}
+function syncVolumeKeys() {
+  if (!APP) return;
+  const pc = current();
+  try { APP.setVolumeKeys(!!pc && status[pc.id] === 'ok' && volumeKeysWanted()); } catch (e) { /* старий застосунок */ }
+}
+window.pultVolumeKey = (dir) => {
+  const btn = document.querySelector(`[data-act="vol_${dir === 'up' ? 'up' : 'down'}"]`);
+  if (btn) flash(btn);
+  api('/api/action', { action: dir === 'up' ? 'vol_up' : 'vol_down', times: 2 }).catch(fail);
+};
+window.pultBack = () => {  // кнопка «Назад» у застосунку: спершу закрити панель
+  if ($('#sheet').hidden) return false;
+  closeSheet();
+  return true;
+};
+
+function renderHeader() {
+  syncVolumeKeys();
+  const pc = current();
+  if (!pc) {
+    $('#pcName').textContent = 'Пульт ПК';
+    $('#pcSub').textContent = 'додай комп’ютер';
+    osBadge($('#pcOs'), 'other', 'auth');
+    return;
+  }
+  $('#pcName').textContent = label(pc);
+  $('#pcSub').textContent = [OS_NAMES[pc.os], subStatus(pc)].filter(Boolean).join(' · ');
+  osBadge($('#pcOs'), pc.os, status[pc.id] || 'wait');
+}
+
+function setStatus(pc, st) {
+  status[pc.id] = st;
+  renderHeader();
+  renderSheet();
+}
+
+function showBanner(text) {
+  const b = $('#banner');
+  b.textContent = text || '';
+  b.hidden = !text;
+}
+
+function renderWarnings(list) {
+  const box = $('#warn');
+  box.replaceChildren();
+  if (list && list.length) {
+    const ul = document.createElement('ul');
+    list.forEach((w) => { const li = document.createElement('li'); li.textContent = w; ul.append(li); });
+    box.append(ul);
+  }
+  box.hidden = !(list && list.length);
+}
+
+// ---------- відгук на дотик
+let toastTimer;
+function toast(text, isError) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.className = 'show' + (isError ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = isError ? 'err' : ''; }, isError ? 3800 : 1800);
+}
+const fail = (e) => toast(e.message, true);
+function buzz() { if (navigator.vibrate) navigator.vibrate(12); }
+function flash(btn) {
+  btn.classList.add('flash');
+  setTimeout(() => btn.classList.remove('flash'), 140);
+}
+document.addEventListener('touchstart', () => {}, { passive: true }); // :active на iOS
+
+// ---------- кнопки дій
+document.querySelectorAll('[data-act]').forEach((btn) => {
+  const action = btn.dataset.act;
+  const times = Number(btn.dataset.times) || 1;
+  const send = () => api('/api/action', { action, times })
+    .then(() => { if (btn.dataset.toast) toast(btn.dataset.toast); })
+    .catch(fail);
+
+  if (btn.hasAttribute('data-hold')) {
+    // гучність: натиснув — крок, тримаєш — повторюється
+    let delay, repeat;
+    const stop = () => { clearTimeout(delay); clearInterval(repeat); btn.classList.remove('held'); };
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      stop();
+      buzz();
+      btn.classList.add('held');
+      send();
+      delay = setTimeout(() => { repeat = setInterval(send, 170); }, 420);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => btn.addEventListener(ev, stop));
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  } else {
+    btn.addEventListener('click', () => { buzz(); flash(btn); send(); });
+  }
+});
+
+// ---------- яскравість
+const sliders = [];
+
+function hint(text, isError) {
+  const p = document.createElement('p');
+  p.className = 'hint' + (isError ? ' err' : '');
+  p.textContent = text;
+  return p;
+}
+
+function makeSlider(m) {
+  const ok = m.brightness !== null && m.brightness !== undefined;
+  const wrap = document.createElement('div');
+  wrap.className = 'mon';
+  const head = document.createElement('div');
+  head.className = 'mon-head';
+  const name = document.createElement('span');
+  name.className = 'mon-name';
+  name.textContent = m.name;
+  const val = document.createElement('span');
+  val.className = 'mon-val';
+  head.append(name, val);
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = 0; input.max = 100; input.step = 1;
+  input.value = ok ? m.brightness : 0;
+  input.disabled = !ok;
+  input.setAttribute('aria-label', 'Яскравість: ' + m.name);
+  wrap.append(head, input);
+  if (!ok) wrap.append(hint('Монітор не відповідає. Увімкни DDC/CI в меню самого монітора.'));
+
+  const paint = () => {
+    input.style.setProperty('--v', input.value + '%');
+    val.textContent = ok ? input.value + '%' : '—';
+  };
+  paint();
+
+  // поки тягнеш — надсилаємо не частіше ніж раз на 180 мс, після відпускання — точне значення
+  let lastSent = 0, pending = null;
+  const push = () => {
+    clearTimeout(pending);
+    pending = null;
+    lastSent = Date.now();
+    api('/api/brightness', { display: m.index, value: Number(input.value) }).catch(fail);
+  };
+  input.addEventListener('input', () => {
+    paint();
+    if (m.index === null) sliders.forEach((s) => { if (s.index !== null) s.set(input.value); });
+    const wait = 180 - (Date.now() - lastSent);
+    if (wait <= 0) push();
+    else if (!pending) pending = setTimeout(push, wait);
+  });
+  input.addEventListener('change', push);
+
+  sliders.push({ index: m.index, set(v) { if (ok) { input.value = v; paint(); } } });
+  return wrap;
+}
+
+function renderMonitors(list, error) {
+  const box = $('#monitors');
+  box.textContent = '';
+  sliders.length = 0;
+  const usable = list.filter((m) => m.brightness !== null && m.brightness !== undefined);
+  if (usable.length > 1) {
+    const avg = Math.round(usable.reduce((s, m) => s + m.brightness, 0) / usable.length);
+    box.append(makeSlider({ index: null, name: 'Усі монітори', brightness: avg }));
+  }
+  list.forEach((m) => box.append(makeSlider(m)));
+  if (!list.length && !error) box.append(hint('Моніторів, яскравість яких можна змінити, не знайдено.'));
+  if (error) box.append(hint(error, true));
+  $('#presets').hidden = !usable.length;
+}
+
+$('#presets').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-b]');
+  if (!b) return;
+  buzz(); flash(b);
+  sliders.forEach((s) => s.set(b.dataset.b));
+  api('/api/brightness', { display: null, value: Number(b.dataset.b) }).catch(fail);
+});
+
+// ---------- таймер сну
+let deadline = null;
+function setTimer(seconds) {
+  deadline = seconds === null || seconds === undefined ? null : Date.now() + seconds * 1000;
+  renderTimer();
+}
+function renderTimer() {
+  const info = $('#timerInfo');
+  $('#timerCancel').hidden = !deadline;
+  info.classList.toggle('on', !!deadline);
+  if (!deadline) { info.textContent = 'вимкнено'; return; }
+  const minutes = Math.max(0, Math.round((deadline - Date.now()) / 60000));
+  const at = new Date(deadline).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+  info.textContent = `засне о ${at} (≈ ${minutes} хв)`;
+}
+setInterval(renderTimer, 15000);
+
+$('#timer').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-min]');
+  if (!b) return;
+  buzz(); flash(b);
+  const minutes = Number(b.dataset.min);
+  api('/api/sleep_timer', { minutes })
+    .then((d) => { setTimer(d.sleep_in); toast(minutes ? 'Таймер сну увімкнено' : 'Таймер сну скасовано'); })
+    .catch(fail);
+});
+
+$('#sleepNow').addEventListener('click', () => {
+  if (!confirm('Приспати комп’ютер зараз?')) return;
+  api('/api/action', { action: 'sleep_now' }).then(() => toast('ПК засинає…')).catch(fail);
+});
+
+// ---------- стан і перемикання
+let refreshSeq = 0;
+let monitorsRetry;
+let linkProblem = '';  // чому не вдалося додати ПК за посиланням з QR-коду
+
+async function refresh(allowSwitch) {
+  const seq = ++refreshSeq;
+  const pc = current();
+  renderHeader();
+  if (!pc) {
+    showBanner(APP
+      ? 'Додай комп’ютер: відскануй камерою телефону QR-код, який показує ПК (на Windows: Пуск → «Пульт ПК»), '
+        + 'і в пульті, що відкриється в браузері, натисни «Уже є — відкрити».'
+      : linkProblem || 'Відкрий пульт за посиланням із QR-коду, який показує ПК (на Windows: Пуск → «Пульт ПК»).');
+    $('#monitors').replaceChildren();
+    renderWarnings([]);
+    return;
+  }
+  try {
+    const s = await api('/api/state');
+    if (seq !== refreshSeq) return;
+    upsert({ ...pc, name: s.name, os: s.os });
+    showBanner('');
+    renderAppOffer(!!s.apk);
+    renderWarnings(s.warnings);
+    clearTimeout(monitorsRetry);
+    if (s.monitors_pending) {  // ПК щойно запустився й ще читає яскравість — перепитаємо
+      $('#monitors').replaceChildren(hint('Читаю яскравість моніторів…'));
+      $('#presets').hidden = true;
+      monitorsRetry = setTimeout(() => { if (!document.hidden) refresh(false); }, 2000);
+    } else {
+      renderMonitors(s.monitors || [], s.brightness_error);
+    }
+    setTimer(s.sleep_in);
+    lastState = s;
+    renderUpdate();
+    renderHeader();
+  } catch (e) {
+    if (seq !== refreshSeq) return;
+    lastState = null;
+    renderUpdate();
+    if (e.kind === 'auth') {
+      const st = await probe(pc);
+      setStatus(pc, st === 'ok' ? 'auth' : st);
+      if (st === 'ok') showBanner(`Ключ для «${label(pc)}» не підходить. Відскануй QR-код на цьому ПК ще раз.`);
+    }
+    const st = status[pc.id];
+    $('#monitors').replaceChildren(hint(st === 'other' ? `Зараз на цьому ПК увімкнено «${otherName[pc.id]}».`
+      : st === 'off' ? 'ПК не відповідає.' : e.message, true));
+    renderWarnings([]);
+    setTimer(null);
+    if (allowSwitch && st !== 'ok') await autoSwitch(pc);
+  }
+}
+
+// поточний ПК не відповідає — перейти на інший, який зараз увімкнений
+async function autoSwitch(failed) {
+  const others = pcs.filter((p) => p.id !== failed.id);
+  if (!others.length) return;
+  const results = await Promise.all(others.map(async (p) => [p, await probe(p)]));
+  results.forEach(([p, st]) => { status[p.id] = st; });
+  const alive = results.find(([, st]) => st === 'ok');
+  if (alive && currentId === failed.id) {
+    switchTo(alive[0].id);
+    toast(`«${label(failed)}» не відповідає, тож перемкнув на «${label(alive[0])}»`);
+  }
+}
+
+function switchTo(id) {
+  currentId = id;
+  lastState = null;
+  renderUpdate();
+  savePcs();
+  closeSheet();
+  showBanner('');
+  $('#merge').hidden = true;
+  $('#monitors').replaceChildren(hint('Читаю монітори…'));
+  refresh(false);
+}
+
+// ---------- панель вибору ПК
+function openSheet() {
+  $('#sheet').hidden = false;
+  renderSheet();
+  scanAll();
+}
+function closeSheet() { $('#sheet').hidden = true; }
+
+function iconButton(svgPath, title, onClick) {
+  const b = document.createElement('button');
+  b.className = 'icon-btn';
+  b.setAttribute('aria-label', title);
+  b.innerHTML = `<svg class="ico" viewBox="0 0 24 24"><path d="${svgPath}"/></svg>`;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function pcRow(pc) {
+  const row = document.createElement('div');
+  row.className = 'pc-row' + (pc.id === currentId ? ' cur' : '');
+  const main = document.createElement('button');
+  main.className = 'pc-main';
+  const text = document.createElement('span');
+  text.className = 't';
+  const name = document.createElement('b');
+  name.textContent = label(pc);
+  const sub = document.createElement('small');
+  sub.textContent = [OS_NAMES[pc.os], host(pc.base), subStatus(pc)].filter(Boolean).join(' · ');
+  text.append(name, sub);
+  main.append(osBadge(document.createElement('span'), pc.os, status[pc.id] || 'wait'), text);
+  main.addEventListener('click', () => { buzz(); if (pc.id === currentId) closeSheet(); else switchTo(pc.id); });
+
+  const rename = iconButton('M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', 'Перейменувати', () => {
+    const value = prompt('Як назвати цей ПК на телефоні?', label(pc));
+    if (value === null) return;
+    if (value.trim()) pc.alias = value.trim().slice(0, 40); else delete pc.alias;
+    savePcs(); renderSheet(); renderHeader();
+  });
+  const remove = iconButton('M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', 'Прибрати зі списку', () => {
+    if (!confirm(`Прибрати «${label(pc)}» зі списку на телефоні?`)) return;
+    pcs = pcs.filter((p) => p.id !== pc.id);
+    if (currentId === pc.id) currentId = pcs.length ? pcs[0].id : null;
+    savePcs(); renderSheet(); refresh(false);
+  });
+  row.append(main, rename, remove);
+  return row;
+}
+
+function foundRow(peer) {
+  const row = document.createElement('div');
+  row.className = 'pc-row';
+  const main = document.createElement('div');
+  main.className = 'pc-main';
+  const text = document.createElement('span');
+  text.className = 't';
+  const name = document.createElement('b');
+  name.textContent = peer.name || host(peer.base);
+  const sub = document.createElement('small');
+  sub.textContent = `${host(peer.base)} · відскануй його QR-код, щоб додати`;
+  text.append(name, sub);
+  main.append(osBadge(document.createElement('span'), peer.os, 'ok'), text);
+  row.append(main);
+  return row;
+}
+
+function renderSheet() {
+  if ($('#sheet').hidden) return;
+  const list = $('#pcList');
+  list.replaceChildren();
+  if (!pcs.length) list.append(hint('Поки що тут порожньо.'));
+  pcs.forEach((pc) => list.append(pcRow(pc)));
+  $('#foundList').replaceChildren(...found.map(foundRow));
+  $('#foundBox').hidden = !found.length;
+  renderVersions();
+}
+
+async function scanAll() {
+  await Promise.all(pcs.filter((p) => p.id !== currentId).map(async (p) => {
+    status[p.id] = await probe(p);
+    renderSheet();
+  }));
+  const via = [current(), ...pcs].find((p) => p && status[p.id] === 'ok');
+  if (!via) return;
+  try {
+    const { peers } = await call(via, '/api/peers', undefined, 5000);
+    let moved = false;
+    for (const peer of peers || []) {
+      const known = pcs.find((p) => p.id === peer.id);
+      if (!known) continue;
+      if (known.base !== peer.base && validPc({ ...known, base: peer.base })) { known.base = peer.base; moved = true; }
+      status[known.id] = 'ok';
+    }
+    if (moved) savePcs();  // роутер видав ПК нову адресу — запам'ятали
+    found = (peers || []).filter((peer) => !pcs.some((p) => p.id === peer.id));
+    renderSheet();
+    renderHeader();
+  } catch (e) { /* пошук не вдався — не страшно */ }
+}
+
+$('#pcBtn').addEventListener('click', () => { buzz(); openSheet(); });
+document.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', closeSheet));
+
+$('#addForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  let url;
+  try { url = new URL($('#addInput').value.trim()); } catch (err) { toast('Це не схоже на посилання', true); return; }
+  const key = url.searchParams.get('k');
+  if (url.protocol !== 'http:' || !key) { toast('Потрібне посилання з QR-коду: http://…/?k=…', true); return; }
+  try {
+    const d = await verify(url.origin, key);
+    upsert({ id: d.id, name: d.name, os: d.os, base: url.origin, key });
+    $('#addInput').value = '';
+    toast(`Додано «${d.name}»`);
+    switchTo(d.id);
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+// ---------- застосунок для Android: пропонуємо в браузері на Android
+function renderAppOffer(apkAvailable) {
+  const box = $('#appOffer');
+  const pc = current();
+  const show = !APP && apkAvailable && pc && /Android/i.test(navigator.userAgent)
+    && localStorage.getItem(LS_APPOFFER) !== 'no';
+  if (!show) { box.hidden = true; return; }
+  if (!box.hidden) return;
+  const p = document.createElement('p');
+  p.textContent = 'Є застосунок «Пульт ПК» для Android: з ним звуком комп’ютера можна керувати кнопками гучності телефона.';
+  const actions = document.createElement('div');
+  actions.className = 'merge-actions';
+  const install = document.createElement('a');
+  install.className = 'btn';
+  install.textContent = 'Встановити';
+  install.href = `${pc.base}/pult.apk?k=${encodeURIComponent(pc.key)}`;
+  const open = document.createElement('a');
+  open.className = 'btn';
+  open.textContent = 'Уже є — відкрити';
+  open.href = `intent://add?d=${encodeList(pcs)}#Intent;scheme=pultpc;package=${APP_PACKAGE};end`;
+  const no = document.createElement('button');
+  no.className = 'btn ghost';
+  no.textContent = 'Не треба';
+  no.addEventListener('click', () => { localStorage.setItem(LS_APPOFFER, 'no'); box.hidden = true; });
+  actions.append(install, open, no);
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.textContent = 'Коли файл завантажиться, відкрий його й натисни «Встановити». Якщо Android спитає, '
+    + 'чи дозволити встановлення з браузера, дозволь. Застосунок одразу знатиме цей ПК, сканувати нічого не треба.';
+  note.hidden = true;
+  install.addEventListener('click', () => { note.hidden = false; });
+  box.replaceChildren(p, actions, note);
+  box.hidden = false;
+}
+
+// ---------- об'єднання пультів різних ПК
+// Список ПК зберігається окремо для кожної адреси, з якої відкрито пульт. Коли QR іншого ПК відкриває
+// нову адресу, пропонуємо передати цей ПК у пульт, яким уже користуються. Ключ іде лише в #-частині
+// посилання: вона не надсилається на сервер, її читає тільки сторінка на телефоні.
+function encodeList(list) {
+  const bytes = new TextEncoder().encode(JSON.stringify(list.map(clean)));
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function decodeList(text) {
+  const bin = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  const list = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+  return Array.isArray(list) ? list.filter(validPc) : [];
+}
+
+async function offerMerge() {
+  const pc = current();
+  if (!pc) return;
+  let peers = [];
+  try { peers = (await call(pc, '/api/peers', undefined, 5000)).peers || []; } catch (e) { return; }
+  peers = peers.filter((p) => p.base !== location.origin && !pcs.some((x) => x.id === p.id));
+  if (!peers.length) return;
+  const box = $('#merge');
+  const p = document.createElement('p');
+  p.textContent = `У мережі є ще пульт. Якщо вже користуєшся ним на телефоні, додай туди «${label(pc)}» і перемикай ПК з одного пульта.`;
+  const actions = document.createElement('div');
+  actions.className = 'merge-actions';
+  peers.forEach((peer) => {
+    const b = document.createElement('button');
+    b.className = 'btn';
+    b.textContent = `Додати в пульт «${peer.name}»`;
+    b.addEventListener('click', () => { location.href = peer.base + '/#merge=' + encodeList([pc]); });
+    actions.append(b);
+  });
+  const no = document.createElement('button');
+  no.className = 'btn ghost';
+  no.textContent = 'Не треба';
+  no.addEventListener('click', () => { box.hidden = true; });
+  actions.append(no);
+  box.replaceChildren(p, actions);
+  box.hidden = false;
+}
+
+// ---------- оновлення: пульт на ПК бере нову версію з GitHub, а застосунок — у свого ПК
+const APP_CODE = (() => {
+  try { return APP && APP.appVersion ? Number(APP.appVersion()) || 0 : 0; } catch (e) { return 0; }
+})();
+const LS_LATER = 'pcremote.later';  // яку пропозицію оновитися відклали («Пізніше»)
+let lastState = null;  // останній /api/state поточного ПК
+let updateRun = null;  // текст, поки йде оновлення
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function codeToVersion(code) {
+  const v = [Math.floor(code / 10000), Math.floor(code / 100) % 100, code % 100];
+  return (v[2] ? v : v.slice(0, 2)).join('.');
+}
+function appUpdate(s) {  // новіша версія застосунку, яку роздає ПК (лише в застосунку, що вміє оновлюватися)
+  return !!(APP && APP.updateApp && s && s.apk_code && s.apk_code > APP_CODE);
+}
+function make(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+function actionButton(text, onClick, ghost) {
+  const b = make('button', 'btn' + (ghost ? ' ghost' : ''), text);
+  b.addEventListener('click', () => { buzz(); onClick(); });
+  return b;
+}
+function notesList(text) {
+  const ul = make('ul', 'notes');
+  text.split('\n').map((l) => l.replace(/^[-*•]\s*/, '').trim()).filter(Boolean).slice(0, 6)
+    .forEach((l) => ul.append(make('li', '', l)));
+  return ul;
+}
+
+function renderUpdate() {
+  renderVersions();
+  const box = $('#updateBox');
+  if (updateRun) {
+    box.replaceChildren(make('p', 'upd-progress', updateRun));
+    box.hidden = false;
+    return;
+  }
+  const pc = current();
+  const s = lastState;
+  const u = s && s.update;
+  const later = localStorage.getItem(LS_LATER);
+  const pcNew = pc && u && u.available && later !== `${pc.id}:${u.latest}`;
+  const appNew = pc && appUpdate(s) && later !== `app:${s.apk_code}`;
+  if (!pcNew && !appNew) { box.hidden = true; return; }
+  const items = [];
+  const actions = make('div', 'merge-actions');
+  if (pcNew) {
+    items.push(make('p', '', `Вийшла нова версія пульта: ${u.latest} (на «${label(pc)}» зараз ${u.version}).`));
+    if (u.notes) items.push(notesList(u.notes));
+    if (u.state === 'error' && u.error) items.push(make('p', 'note err', u.error));
+    if (u.can_install) actions.append(actionButton(u.state === 'error' ? 'Спробувати ще раз' : 'Оновити', () => updatePc(pc, u.latest)));
+    else if (u.manual) items.push(make('p', 'note', u.manual));
+    actions.append(actionButton('Пізніше', () => { localStorage.setItem(LS_LATER, `${pc.id}:${u.latest}`); renderUpdate(); }, true));
+  } else {
+    items.push(make('p', '', `Є нова версія застосунку: ${codeToVersion(s.apk_code)} (зараз ${codeToVersion(APP_CODE)}).`));
+    actions.append(actionButton('Оновити застосунок', () => updateApp(pc)));
+    actions.append(actionButton('Пізніше', () => { localStorage.setItem(LS_LATER, `app:${s.apk_code}`); renderUpdate(); }, true));
+  }
+  items.push(actions);
+  if (!pcNew) items.push(make('p', 'note', 'Android спитає, чи оновити, — натисни «Оновити». Потім знову відкрий «Пульт ПК».'));
+  box.replaceChildren(...items);
+  box.hidden = false;
+}
+
+function renderVersions() {
+  const box = $('#versionBox');
+  const pc = current();
+  const s = lastState;
+  const lines = [];
+  if (pc && s && s.version) {
+    lines.push(`Пульт на «${label(pc)}»: ${s.version}` + (s.update && s.update.available ? ` · є ${s.update.latest}` : ''));
+  }
+  if (APP_CODE) lines.push(`Застосунок: ${codeToVersion(APP_CODE)}` + (appUpdate(s) ? ` · є ${codeToVersion(s.apk_code)}` : ''));
+  const items = lines.map((l) => make('p', '', l));
+  if (pc && s && s.update) {
+    const b = make('button', 'link-btn', 'Перевірити оновлення');
+    b.addEventListener('click', () => checkUpdates(b));
+    items.push(b);
+  }
+  box.replaceChildren(...items);
+}
+
+async function checkUpdates(btn) {
+  const pc = current();
+  if (!pc) return;
+  btn.disabled = true;
+  btn.textContent = 'Перевіряю…';
+  try {
+    const u = await call(pc, '/api/update', { action: 'check' }, 30000);
+    if (lastState) lastState.update = u;
+    localStorage.removeItem(LS_LATER);
+    if (u.available || appUpdate(lastState)) {
+      closeSheet();
+      renderUpdate();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      toast('Уже встановлено останню версію ✓');
+    }
+  } catch (e) {
+    toast(e.message, true);
+  }
+  btn.disabled = false;
+  btn.textContent = 'Перевірити оновлення';
+  renderVersions();
+}
+
+async function updatePc(pc, target) {
+  if (updateRun) return;
+  const say = (text) => { updateRun = text; renderUpdate(); };
+  say('Починаю оновлення…');
+  try {
+    await call(pc, '/api/update', { action: 'install' }, 15000);
+    const deadline = Date.now() + 6 * 60000;
+    let restarted = false;
+    for (;;) {
+      await sleep(1000);
+      if (Date.now() > deadline) throw new ApiError('Оновлення триває надто довго. Глянь на ПК: Пуск → «Пульт ПК».', 'fail');
+      let u;
+      try {
+        u = await call(pc, '/api/update', undefined, 4000);
+      } catch (e) {
+        if (e.kind !== 'off') throw e;
+        restarted = true;  // старий пульт зупинився, новий ще запускається
+        say(`Перезапускаю пульт на «${label(pc)}»…`);
+        continue;
+      }
+      if (u.version === target) break;
+      if (u.state === 'error') throw new ApiError(u.error || 'Не вдалося оновити', 'fail');
+      if (restarted && u.state === 'idle') throw new ApiError('Не вдалося встановити оновлення: пульт працює в попередній версії.', 'fail');
+      say(u.state === 'downloading' ? `Завантажую нову версію ${target}… ${u.progress || 0}%`
+        : `Встановлюю нову версію ${target}… Пульт на хвилинку зупиниться.`);
+    }
+    updateRun = null;
+    toast(`Пульт на «${label(pc)}» оновлено до ${target} ✓`);
+    if (!APP) { setTimeout(() => location.reload(), 1200); return; }  // у браузері — нова сторінка пульта
+  } catch (e) {
+    updateRun = null;
+    toast(e.message, true);
+  }
+  refresh(false);
+}
+
+function updateApp(pc) {
+  if (updateRun) return;
+  updateRun = 'Завантажую застосунок…';
+  renderUpdate();
+  try {
+    APP.updateApp(`${pc.base}/pult.apk?k=${encodeURIComponent(pc.key)}`);
+  } catch (e) {
+    updateRun = null;
+    toast('Не вдалося почати оновлення', true);
+    renderUpdate();
+  }
+}
+// відповіді застосунку: download (відсотки), permission, confirm, error, cancel
+window.__pultAppUpdate = (state, detail) => {
+  const texts = {
+    download: `Завантажую застосунок… ${detail || 0}%`,
+    permission: 'Дозволь «Пульт ПК» встановлювати оновлення: увімкни перемикач у налаштуваннях і повернись сюди.',
+    confirm: 'Натисни «Оновити» у вікні Android. Потім знову відкрий «Пульт ПК».',
+  };
+  updateRun = texts[state] || null;
+  if (state === 'error') toast(detail || 'Не вдалося оновити застосунок', true);
+  renderUpdate();
+};
+
+async function ping() {
+  if (!current() || document.hidden) return;
+  try { setTimer((await api('/api/ping')).sleep_in); } catch (e) { /* статус уже оновлено */ }
+}
+
+if (APP) {
+  $('#volHint').hidden = !volumeKeysWanted();
+  $('#volKeysRow').hidden = false;
+  $('#volKeys').checked = volumeKeysWanted();
+  $('#volKeys').addEventListener('change', (e) => {
+    localStorage.setItem(LS_VOLKEYS, e.target.checked ? 'on' : 'off');
+    $('#volHint').hidden = !e.target.checked;
+    syncVolumeKeys();
+  });
+  $('#addHint').textContent = 'Щоб додати ще один ПК, відскануй камерою телефону його QR-код і в пульті, '
+    + 'що відкриється в браузері, натисни «Уже є — відкрити».';
+}
+
+async function init() {
+  // 1) пульт іншого ПК передав сюди свій запис
+  const merge = location.hash.match(/^#merge=([\w-]+)/);
+  if (merge) {
+    history.replaceState(null, '', location.pathname + location.search);
+    let added = null;
+    try { decodeList(merge[1]).forEach((p) => { if (upsert(p) && !added) added = p; }); } catch (e) { /* пошкоджене посилання */ }
+    if (added) {
+      currentId = added.id;
+      savePcs();
+      toast(`Додано «${label(added)}». Перемикай ПК угорі.`);
+    }
+  }
+  // 2) відкрито за посиланням з QR-коду: ?k=ключ
+  const urlKey = new URLSearchParams(location.search).get('k');
+  let fresh = false;
+  if (urlKey && !pcs.some((p) => p.base === location.origin && p.key === urlKey)) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const d = await verify(location.origin, urlKey);
+        fresh = upsert({ id: d.id, name: d.name, os: d.os, base: location.origin, key: urlKey });
+        currentId = d.id;  // щойно відскановано — його й показуємо
+        savePcs();
+        break;
+      } catch (e) {
+        // на цій адресі зараз інша система (два ОС на одному ПК) — не страшно, нижче перемкнемося
+        if (e.kind === 'auth') { linkProblem = 'Ключ у посиланні не підходить. Відскануй QR-код на ПК ще раз.'; break; }
+        if (attempt >= 3) {
+          linkProblem = 'Комп’ютер не відповів. Онови сторінку або відскануй QR-код ще раз.';
+          if (pcs.length) toast(linkProblem, true);
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+  }
+  await refresh(true);
+  if (fresh) offerMerge();
+}
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
+setInterval(ping, 10000);
+init();
+</script>
+</body>
+</html>
