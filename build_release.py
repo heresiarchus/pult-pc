@@ -29,6 +29,7 @@ APK = HERE / "web" / "pult.apk"
 # що потрапляє в архів для Linux (папка pc-remote/)
 LINUX_FILES = [
     "server.py", "controls.py", "linux.py", "updater.py", "apkpatch.py", "win.py", "winsetup.py",
+    "lamp.py", "tuya.py", "ledvance.py",
     "install.py", "start.py", "autostart_off.py", "start.sh", "install-linux.sh", "requirements.txt",
     "README.md", "CHANGELOG.md",
     "web/index.html", "web/manifest.webmanifest", "web/icon.svg", "web/icon-192.png", "web/icon-512.png",

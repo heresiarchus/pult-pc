@@ -47,6 +47,7 @@ if sys.stderr is None:  # pythonw (фоновий запуск): консолі 
 
 sys.path.insert(0, str(HERE))
 from controls import ACTIONS, VERSION, ControlError, log, make_backend, version_code  # noqa: E402
+from lamp import LampError, LampService  # noqa: E402
 from updater import Updater, UpdateError  # noqa: E402
 
 STATIC = {
@@ -99,6 +100,22 @@ def load_config(new_key: bool = False, name: str | None = None) -> tuple[dict, b
     if changed:
         CONFIG_PATH.write_text(json.dumps(cfg, indent=2), "utf-8")
     return cfg, first_run
+
+
+_config_lock = threading.Lock()
+
+
+def save_config_value(name: str, value) -> None:
+    """Записати одне поле в config.json, не чіпаючи решти (запис через тимчасовий файл)."""
+    with _config_lock:
+        try:
+            cfg = json.loads(CONFIG_PATH.read_text("utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        cfg[name] = value
+        tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
+        tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), "utf-8")
+        os.replace(tmp, CONFIG_PATH)
 
 
 def lan_ips() -> list[str]:
@@ -339,6 +356,7 @@ class App:
         self.discovery = Discovery(self)
         self.network = NetworkCheck()
         self.updater = Updater(HERE, base_url=cfg.get("update_url"), on_restart=self.restart)
+        self.lamps = LampService(cfg.get("lamps") or [], lambda lamps: save_config_value("lamps", lamps), lan_ips)
         self.stop = lambda: None
         self.restart_requested = False
         self.phone_seen: float | None = None  # коли телефон востаннє звертався до пульта
@@ -400,6 +418,7 @@ class App:
             "apk": APK.is_file(),
             "apk_code": version_code() if APK.is_file() else None,  # застосунок, який роздає цей ПК
             "update": self.updater.info(),
+            "lamps": self.lamps.states(),  # збережений стан; свіжий телефон дочитає з /api/lamp
         }
 
     def post(self, path: str, data: dict) -> dict:
@@ -421,9 +440,15 @@ class App:
                 return {"sleep_in": self.sleep.remaining()}
             if path == "/api/update":
                 return self.update(data.get("action"))
+            if path == "/api/lamp":
+                return {"lamp": self.lamps.control(str(data.get("id") or ""), data)}
+            if path == "/api/lamp/setup":
+                return self.lamps.setup(data)
             if path == "/api/quit":
                 threading.Thread(target=self.stop, daemon=True).start()
                 return {}
+        except LampError as e:
+            raise ControlError(str(e)) from e
         except (KeyError, TypeError, ValueError) as e:
             raise BadRequest(str(e)) from e
         raise NotFound(path)
@@ -531,6 +556,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, "peers": self.app.discovery.scan()})
             if url.path == "/api/update":
                 return self._json(200, {"ok": True, **self.app.updater.info()})
+            if url.path == "/api/lamp":
+                return self._json(200, {"ok": True, "lamps": self.app.lamps.states(wait=2.5)})
         if url.path == "/pult.apk":
             return self._apk(query)
         self._json(404, {"ok": False, "error": "Не знайдено"})

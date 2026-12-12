@@ -40,7 +40,8 @@ QRCODE_VERSION = "8.2"
 EXE_NAME = "Пульт ПК.exe"
 TOP = "Пульт ПК"
 
-APP_FILES = ["server.py", "controls.py", "win.py", "winsetup.py", "apkpatch.py", "updater.py"]
+APP_FILES = ["server.py", "controls.py", "win.py", "winsetup.py", "apkpatch.py", "updater.py", "lamp.py", "tuya.py",
+             "ledvance.py"]
 WEB_FILES = ["index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon.ico",
              "pult.apk"]  # pult.apk — застосунок для Android (build_android.py)
 ROOT_FILES = ["python3.dll", "vcruntime140.dll", "vcruntime140_1.dll"]  # + python3XX.dll

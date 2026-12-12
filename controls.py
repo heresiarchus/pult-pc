@@ -9,7 +9,7 @@ import re
 import sys
 import time
 
-VERSION = "2.2"
+VERSION = "2.3"
 
 # Звідки пульт бере оновлення: розділ Releases цього репозиторію на GitHub (див. updater.py).
 UPDATE_REPO = "heresiarchus/pult-pc"
