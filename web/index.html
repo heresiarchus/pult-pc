@@ -167,8 +167,7 @@
   .btn.danger svg { width: 22px; height: 22px; }
 
   /* вкладки й блоки: свайп убік перемикає блок */
-  .tabs-bar { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 2px 0 12px; }
-  .tabs-bar::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 1px; background: var(--bg); }
+  .tabs-bar { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 2px 0 8px; }
   .tabs { position: relative; display: flex; background: var(--card); border-radius: 18px; padding: 4px; }
   .tab {
     position: relative; z-index: 1; flex: 1; min-width: 0; min-height: 46px; border: 0; border-radius: 14px; padding: 0 6px;
@@ -186,7 +185,7 @@
     background: var(--btn-hi); transform: translateX(calc(var(--x, 0) * 100%)); will-change: transform;
   }
   .panes {
-    display: flex; align-items: flex-start; margin: 0 -14px; overflow-x: auto; overflow-y: hidden;
+    display: flex; align-items: flex-start; margin: 0 -14px; padding-top: 4px; overflow-x: auto; overflow-y: hidden;
     scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none;
   }
   .panes::-webkit-scrollbar { display: none; }
@@ -247,8 +246,29 @@
   .add-link .hint { margin: 8px 4px 0; }
   .lamp-msg { white-space: pre-line; }
 
+  .scan-btn { width: 100%; flex-direction: row; gap: 10px; min-height: 52px; margin-top: 14px; background: var(--accent);
+    color: var(--on-accent); }
+  .scan-btn:active { background: #ffc66e; }
+  .scan-btn svg { width: 22px; height: 22px; }
+  .pc-row .add-btn { flex: none; min-height: 40px; padding: 0 14px; margin-right: 4px; border-radius: 12px; font-size: 14px; }
+  .scan { position: fixed; inset: 0; z-index: 30; background: #000; display: flex; flex-direction: column; }
+  .scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .scan-frame {
+    position: absolute; left: 50%; top: 42%; width: min(70vw, 70vh, 340px); aspect-ratio: 1; transform: translate(-50%, -50%);
+    border: 3px solid var(--accent); border-radius: 24px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45);
+  }
+  .scan-bar {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 18px calc(22px + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, rgba(0,0,0,.85) 30%); color: #fff; text-align: center;
+  }
+  .scan-bar p { margin: 0 auto 12px; max-width: 420px; font-size: 15.5px; }
+  .scan-err { color: #ffb4b4; }
+  .scan-actions { display: flex; gap: 10px; justify-content: center; }
+  .scan-actions .btn { min-height: 50px; padding: 0 22px; flex-direction: row; }
+  .scan-actions .btn.ghost { background: rgba(255,255,255,.14); }
+
   #toast {
-    position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translate(-50%, 16px);
+    position: fixed; z-index: 40; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translate(-50%, 16px);
     background: #2b303c; color: var(--text); padding: 11px 16px; border-radius: 14px; font-size: 14.5px;
     max-width: calc(100vw - 32px); width: max-content; text-align: center;
     opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; box-shadow: 0 10px 30px rgba(0,0,0,.5);
@@ -268,6 +288,7 @@
 
 <div id="banner" class="banner" hidden></div>
 <div id="merge" class="banner info" hidden></div>
+<div id="addBox" class="banner info" hidden></div>
 <div id="appOffer" class="banner info" hidden></div>
 <div id="updateBox" class="banner info" hidden></div>
 <div id="warn" class="banner" hidden></div>
@@ -422,6 +443,10 @@
       <h4>Знайдено в мережі</h4>
       <div id="foundList" class="pc-list"></div>
     </div>
+    <button class="btn scan-btn" id="scanBtn" hidden>
+      <svg class="ico" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path class="f" d="M7.5 7.5h3v3h-3zM13.5 7.5h3v3h-3zM7.5 13.5h3v3h-3zM13.5 13.5h1.5V15h-1.5zM15 15h1.5v1.5H15z"/></svg>
+      Додати ПК: сканувати QR-код
+    </button>
     <p class="hint" id="addHint">Щоб додати ще один ПК, запусти на ньому пульт і відскануй телефоном його QR-код.</p>
     <details class="add-link">
       <summary>Додати за посиланням</summary>
@@ -432,6 +457,19 @@
     </details>
     <label id="volKeysRow" class="toggle" hidden><input type="checkbox" id="volKeys">Кнопки гучності телефона керують звуком ПК</label>
     <div id="versionBox" class="versions"></div>
+  </div>
+</div>
+
+<div id="scan" class="scan" hidden role="dialog" aria-label="Сканування QR-коду">
+  <video id="scanVideo" playsinline muted></video>
+  <div class="scan-frame"></div>
+  <div class="scan-bar">
+    <p id="scanNote"></p>
+    <p id="scanErr" class="scan-err" hidden></p>
+    <div class="scan-actions">
+      <button class="btn" id="scanSettings" hidden>Дозволити камеру</button>
+      <button class="btn ghost" id="scanClose">Скасувати</button>
+    </div>
   </div>
 </div>
 
@@ -514,6 +552,7 @@ let pcs = loadPcs();
 let currentId = localStorage.getItem(LS_CUR);
 const status = {};     // id → ok | off | auth | other | wait
 const otherName = {};  // id → яка система зараз відповідає за цією адресою (два ОС на одному ПК)
+const otherInfo = {};  // id → { id, name, os } тієї системи
 let found = [];        // пульти в мережі, яких ще нема у списку
 
 function savePcs() {
@@ -569,7 +608,9 @@ async function api(path, body) {
     setStatus(pc, 'ok');
     return data;
   } catch (e) {
-    if (e.kind === 'off' || e.kind === 'auth') setStatus(pc, e.kind);
+    if (e.kind === 'off') setStatus(pc, 'off');
+    // «ключ не підходить» буває й тоді, коли на цьому ПК зараз запущено іншу систему (Windows/Linux)
+    if (e.kind === 'auth') probe(pc).then((st) => setStatus(pc, st === 'ok' ? 'auth' : st));
     throw e;
   }
 }
@@ -587,6 +628,7 @@ async function probe(pc) {
     const d = JSON.parse((await http(pc.base + '/api/hello', '', undefined, 2500)).text);
     if (d.id === pc.id) return 'ok';
     otherName[pc.id] = d.name;
+    otherInfo[pc.id] = { id: String(d.id || ''), name: String(d.name || ''), os: String(d.os || '') };
     return 'other';
   } catch (e) {
     return 'off';
@@ -623,7 +665,8 @@ window.pultVolumeKey = (dir) => {
   if (btn) flash(btn);
   api('/api/action', { action: dir === 'up' ? 'vol_up' : 'vol_down', times: 2 }).catch(fail);
 };
-window.pultBack = () => {  // кнопка «Назад» у застосунку: спершу закрити панель
+window.pultBack = () => {  // кнопка «Назад» у застосунку: спершу закрити сканер чи панель
+  if (!$('#scan').hidden) { closeScanner(); return true; }
   if ($('#sheet').hidden) return false;
   closeSheet();
   return true;
@@ -631,6 +674,7 @@ window.pultBack = () => {  // кнопка «Назад» у застосунк�
 
 function renderHeader() {
   syncVolumeKeys();
+  renderAddBox();
   const pc = current();
   if (!pc) {
     $('#pcName').textContent = 'Пульт ПК';
@@ -700,7 +744,8 @@ function panesLayout() {
   tabsNav.style.setProperty('--n', list.length);
   tabsNav.style.setProperty('--x', x);
   const a = list[Math.floor(x)], b = list[Math.ceil(x)];
-  panes.style.height = Math.max(a.offsetHeight, b.offsetHeight) + 'px';
+  const pad = parseFloat(getComputedStyle(panes).paddingTop) || 0;  // відступ зверху: щоб край картки не мерехтів
+  panes.style.height = Math.max(a.offsetHeight, b.offsetHeight) + pad + 'px';
   const now = list[Math.round(x)];
   if (now !== paneNow) {
     paneNow = now;
@@ -1210,16 +1255,14 @@ $('#sleepNow').addEventListener('click', () => {
 let refreshSeq = 0;
 let monitorsRetry;
 let linkProblem = '';  // чому не вдалося додати ПК за посиланням з QR-коду
+let openedByQr = false;  // сторінку щойно відкрито з QR-коду ПК
 
 async function refresh(allowSwitch) {
   const seq = ++refreshSeq;
   const pc = current();
   renderHeader();
   if (!pc) {
-    showBanner(APP
-      ? 'Додай комп’ютер: відскануй камерою телефону QR-код, який показує ПК (на Windows: Пуск → «Пульт ПК»), '
-        + 'і в пульті, що відкриється в браузері, натисни «Уже є — відкрити».'
-      : linkProblem || 'Відкрий пульт за посиланням із QR-коду, який показує ПК (на Windows: Пуск → «Пульт ПК»).');
+    showBanner(APP ? '' : linkProblem || 'Відкрий пульт за посиланням із QR-коду, який показує ПК (на Windows: Пуск → «Пульт ПК»).');
     $('#monitors').replaceChildren();
     renderWarnings([]);
     renderLamps(null, 'nopc');
@@ -1348,10 +1391,17 @@ function foundRow(peer) {
   const name = document.createElement('b');
   name.textContent = peer.name || host(peer.base);
   const sub = document.createElement('small');
-  sub.textContent = `${host(peer.base)} · відскануй його QR-код, щоб додати`;
+  sub.textContent = APP ? host(peer.base) : `${host(peer.base)} · відскануй його QR-код, щоб додати`;
   text.append(name, sub);
   main.append(osBadge(document.createElement('span'), peer.os, 'ok'), text);
   row.append(main);
+  if (APP) {
+    const add = document.createElement('button');
+    add.className = 'btn add-btn';
+    add.textContent = 'Додати';
+    add.addEventListener('click', () => { buzz(); scanToAdd([{ base: peer.base, name: peer.name || host(peer.base) }]); });
+    row.append(add);
+  }
   return row;
 }
 
@@ -1392,33 +1442,230 @@ async function scanAll() {
 $('#pcBtn').addEventListener('click', () => { buzz(); openSheet(); });
 document.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', closeSheet));
 
+// посилання з QR-коду ПК: http://адреса:порт/?k=ключ → null, якщо це щось інше
+function pultLink(text) {
+  let url;
+  try { url = new URL(String(text).trim()); } catch (err) { return null; }
+  const key = url.searchParams.get('k');
+  if (url.protocol !== 'http:' || !key || !validPc({ id: 'x', key, base: url.origin })) return null;
+  return { base: url.origin, key };
+}
+async function addPc(link) {
+  const d = await verify(link.base, link.key);
+  const isNew = upsert({ id: d.id, name: d.name, os: d.os, base: link.base, key: link.key });
+  toast(isNew ? `Додано «${d.name}» ✓` : `«${d.name}» уже є в пульті ✓`);
+  switchTo(d.id);
+}
+
 $('#addForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  let url;
-  try { url = new URL($('#addInput').value.trim()); } catch (err) { toast('Це не схоже на посилання', true); return; }
-  const key = url.searchParams.get('k');
-  if (url.protocol !== 'http:' || !key) { toast('Потрібне посилання з QR-коду: http://…/?k=…', true); return; }
+  const link = pultLink($('#addInput').value);
+  if (!link) { toast('Потрібне посилання з QR-коду: http://…/?k=…', true); return; }
   try {
-    const d = await verify(url.origin, key);
-    upsert({ id: d.id, name: d.name, os: d.os, base: url.origin, key });
+    await addPc(link);
     $('#addInput').value = '';
-    toast(`Додано «${d.name}»`);
-    switchTo(d.id);
   } catch (err) {
     toast(err.message, true);
   }
 });
+
+// ---------- застосунок: додати ПК, відсканувавши його QR-код камерою телефона
+const HOW_QR = 'Windows: Пуск → «Пульт ПК»; Linux: ./start.sh або http://127.0.0.1:8765/connect';
+const scan = { stream: null, timer: 0, detector: null, canvas: null, busy: false, failed: '', failedAt: 0 };
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = src;
+    el.onload = resolve;
+    el.onerror = () => reject(new Error('не завантажився ' + src));
+    document.head.append(el);
+  });
+}
+
+function scanError(text, settings) {
+  $('#scanErr').textContent = text;
+  $('#scanErr').hidden = false;
+  $('#scanSettings').hidden = !(settings && APP && APP.cameraSettings);
+}
+
+async function openScanner(note) {
+  if (!APP) return;
+  closeSheet();
+  clearTimeout(scan.timer);
+  $('#scan').hidden = false;
+  $('#scanNote').textContent = note || `Наведи камеру на QR-код на екрані ПК (${HOW_QR}).`;
+  $('#scanErr').hidden = true;
+  $('#scanSettings').hidden = true;
+  if (!scan.stream) {
+    try {
+      scan.stream = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+    } catch (e) {
+      const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      scanError(denied ? 'Пульт не має доступу до камери. Дозволь його, і QR-код зчитається тут же.'
+        : 'Не вдалося увімкнути камеру' + (e && e.message ? `: ${e.message}` : '.'), denied);
+      return;
+    }
+  }
+  if ($('#scan').hidden) { closeScanner(); return; }  // поки вмикалась камера, сканер уже закрили
+  const video = $('#scanVideo');
+  video.srcObject = scan.stream;
+  try { await video.play(); } catch (e) { /* відео без звуку, грає й так */ }
+  if (!scan.detector && 'BarcodeDetector' in window) {
+    try {
+      if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) scan.detector = new BarcodeDetector({ formats: ['qr_code'] });
+    } catch (e) { /* немає — візьмемо jsQR */ }
+  }
+  if (!scan.detector && !window.jsQR) {
+    try { await loadScript('jsqr.js'); } catch (e) { scanError('Не вдалося запустити розпізнавання QR-кодів.'); return; }
+  }
+  scanLoop();
+}
+
+function closeScanner() {
+  clearTimeout(scan.timer);
+  $('#scan').hidden = true;
+  $('#scanVideo').srcObject = null;
+  if (scan.stream) scan.stream.getTracks().forEach((t) => t.stop());
+  scan.stream = null;
+}
+
+function scanLoop() {
+  clearTimeout(scan.timer);
+  scan.timer = setTimeout(async () => {
+    if ($('#scan').hidden || !scan.stream) return;
+    const text = await decodeFrame();
+    if (text && await onScanned(text)) return;
+    scanLoop();
+  }, 160);
+}
+
+async function decodeFrame() {
+  const v = $('#scanVideo');
+  if (v.readyState < 2 || !v.videoWidth) return null;
+  try {
+    if (scan.detector) {
+      const codes = await scan.detector.detect(v);
+      return codes.length ? codes[0].rawValue : null;
+    }
+    const k = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
+    const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+    const c = scan.canvas || (scan.canvas = document.createElement('canvas'));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(v, 0, 0, w, h);
+    const r = window.jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+    return r ? r.data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+let lastWrongCode = '';
+async function onScanned(text) {
+  const link = pultLink(text);
+  if (!link) {
+    if (text !== lastWrongCode) { lastWrongCode = text; scanError('Це не QR-код пульта. Наведи камеру на сторінку «Пульт ПК» на екрані комп’ютера.'); }
+    return false;
+  }
+  if (text === scan.failed && Date.now() - scan.failedAt < 4000) return false;  // той самий код щойно не вдався
+  scan.busy = true;
+  buzz();
+  $('#scanNote').textContent = 'Зчитано ✓ Перевіряю зв’язок з комп’ютером…';
+  $('#scanErr').hidden = true;
+  try {
+    await addPc(link);
+    closeScanner();
+    return true;
+  } catch (e) {
+    scan.failed = text;
+    scan.failedAt = Date.now();
+    $('#scanNote').textContent = 'Наведи камеру на QR-код на екрані ПК.';
+    scanError(e.message);
+    return false;
+  } finally {
+    scan.busy = false;
+  }
+}
+
+// попросити ПК показати свій QR-код на екрані й одразу ввімкнути камеру
+async function scanToAdd(targets) {
+  const list = (targets || []).filter((t, i, a) => a.findIndex((x) => x.base === t.base) === i);
+  if (!list.length) { openScanner(); return; }
+  const names = list.map((t) => `«${t.name}»`).join(', ');
+  openScanner(`Прошу ${names} показати QR-код на екрані…`);
+  const shown = (await Promise.all(list.map(async (t) => {
+    try { return (await http(t.base + '/api/show_qr', '', {}, 5000)).status === 200 ? t : null; } catch (e) { return null; }
+  }))).filter(Boolean);
+  if ($('#scan').hidden || scan.busy) return;
+  $('#scanNote').textContent = shown.length
+    ? `На екрані ${shown.map((t) => `«${t.name}»`).join(', ')} відкривається сторінка з QR-кодом. Наведи на неї камеру.`
+    : `Відкрий на комп’ютері сторінку з QR-кодом (${HOW_QR}) і наведи на неї камеру.`;
+}
+
+// ПК, які можна додати: знайдені в мережі й ті, що зараз відповідають за адресою відомого ПК
+function addable() {
+  const known = new Set(pcs.map((p) => p.id));
+  const list = found.map((p) => ({ base: p.base, name: p.name || host(p.base), id: p.id }));
+  pcs.forEach((pc) => {
+    const o = otherInfo[pc.id];
+    if (status[pc.id] === 'other' && o && o.id && !known.has(o.id)) list.push({ base: pc.base, name: o.name || host(pc.base), id: o.id });
+  });
+  return list.filter((t) => !known.has(t.id));
+}
+
+// плашка в застосунку: ПК ще немає, або на цьому ПК зараз система, якої немає в пульті
+let addBoxKey = '';
+function renderAddBox() {
+  const box = $('#addBox');
+  if (!APP) { box.hidden = true; return; }
+  const pc = current();
+  let text = '', targets = [], btn = '';
+  if (!pc) {
+    text = `Додай комп’ютер: відкрий на ньому сторінку пульта з QR-кодом (${HOW_QR}) і відскануй його.`;
+    btn = 'Сканувати QR-код';
+  } else {
+    const o = otherInfo[pc.id];
+    if (status[pc.id] === 'other' && o && o.id && !pcs.some((p) => p.id === o.id)) {
+      text = `На цьому комп’ютері зараз запущено «${o.name}», а в пульті його ще немає.`;
+      targets = [{ base: pc.base, name: o.name, id: o.id }];
+      btn = `Додати «${o.name}»`;
+    }
+  }
+  const key = text + '|' + btn;
+  if (key === addBoxKey) return;
+  addBoxKey = key;
+  if (!text) { box.hidden = true; return; }
+  const p = document.createElement('p');
+  p.textContent = text;
+  const actions = document.createElement('div');
+  actions.className = 'merge-actions';
+  const b = document.createElement('button');
+  b.className = 'btn';
+  b.textContent = btn;
+  b.addEventListener('click', () => { buzz(); scanToAdd(targets); });
+  actions.append(b);
+  box.replaceChildren(p, actions);
+  box.hidden = false;
+}
+
+$('#scanBtn').addEventListener('click', () => { buzz(); scanToAdd(addable()); });
+$('#scanClose').addEventListener('click', closeScanner);
+$('#scanSettings').addEventListener('click', () => { try { APP.cameraSettings(); } catch (e) { /* старий застосунок */ } });
 
 // ---------- застосунок для Android: пропонуємо в браузері на Android
 function renderAppOffer(apkAvailable) {
   const box = $('#appOffer');
   const pc = current();
   const show = !APP && apkAvailable && pc && /Android/i.test(navigator.userAgent)
-    && localStorage.getItem(LS_APPOFFER) !== 'no';
+    && (openedByQr || localStorage.getItem(LS_APPOFFER) !== 'no');
   if (!show) { box.hidden = true; return; }
   if (!box.hidden) return;
   const p = document.createElement('p');
-  p.textContent = 'Є застосунок «Пульт ПК» для Android: з ним звуком комп’ютера можна керувати кнопками гучності телефона.';
+  p.textContent = 'Є застосунок «Пульт ПК» для Android: з ним звуком комп’ютера можна керувати кнопками гучності телефона. '
+    + `Якщо він уже стоїть, натисни «Відкрити в застосунку», і «${label(pc)}» з’явиться там.`;
   const actions = document.createElement('div');
   actions.className = 'merge-actions';
   const install = document.createElement('a');
@@ -1427,13 +1674,13 @@ function renderAppOffer(apkAvailable) {
   install.href = `${pc.base}/pult.apk?k=${encodeURIComponent(pc.key)}`;
   const open = document.createElement('a');
   open.className = 'btn';
-  open.textContent = 'Уже є — відкрити';
+  open.textContent = 'Відкрити в застосунку';
   open.href = `intent://add?d=${encodeList(pcs)}#Intent;scheme=pultpc;package=${APP_PACKAGE};end`;
   const no = document.createElement('button');
   no.className = 'btn ghost';
   no.textContent = 'Не треба';
   no.addEventListener('click', () => { localStorage.setItem(LS_APPOFFER, 'no'); box.hidden = true; });
-  actions.append(install, open, no);
+  actions.append(open, install, no);
   const note = document.createElement('p');
   note.className = 'note';
   note.textContent = 'Коли файл завантажиться, відкрий його й натисни «Встановити». Якщо Android спитає, '
@@ -1674,8 +1921,9 @@ if (APP) {
     $('#volHint').hidden = !e.target.checked;
     syncVolumeKeys();
   });
-  $('#addHint').textContent = 'Щоб додати ще один ПК, відскануй камерою телефону його QR-код і в пульті, '
-    + 'що відкриється в браузері, натисни «Уже є — відкрити».';
+  $('#scanBtn').hidden = false;
+  $('#addHint').textContent = 'Пульт попросить комп’ютер показати QR-код на екрані, а ти наведи на нього камеру. '
+    + `Якщо сторінка з QR-кодом не відкрилась сама: ${HOW_QR}.`;
 }
 
 async function init() {
@@ -1693,6 +1941,7 @@ async function init() {
   }
   // 2) відкрито за посиланням з QR-коду: ?k=ключ
   const urlKey = new URLSearchParams(location.search).get('k');
+  openedByQr = !!urlKey;
   let fresh = false;
   if (urlKey && !pcs.some((p) => p.base === location.origin && p.key === urlKey)) {
     for (let attempt = 1; ; attempt++) {

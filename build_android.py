@@ -28,7 +28,7 @@ OUT = HERE / "web" / "pult.apk"
 BUILD = HERE / "build" / "android"
 PLATFORM = "android-35"
 MIN_SDK, TARGET_SDK = 24, 35
-WEB_ASSETS = ["index.html", "icon.svg", "icon-192.png", "icon-512.png"]
+WEB_ASSETS = ["index.html", "icon.svg", "icon-192.png", "icon-512.png", "jsqr.js", "jsqr-LICENSE.txt"]
 KEYSTORE, KEY_ALIAS = SRC / "pult.keystore", "pult"
 PASSWORD_FILE = SRC / "keystore-password.txt"
 

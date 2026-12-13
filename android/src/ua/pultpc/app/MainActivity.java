@@ -1,8 +1,10 @@
 package ua.pultpc.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
@@ -13,7 +15,10 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -44,19 +49,22 @@ import java.util.concurrent.Executors;
  * - запити до ПК робить застосунок (обмеження браузера щодо локальної мережі не заважають);
  * - кнопки гучності телефона керують гучністю ПК, поки ПК на зв'язку;
  * - ПК, з якого завантажено застосунок, уже вшитий у APK (ApkPayload) — сканувати нічого не треба;
- * - оновлюється одним натисканням: новий APK бере у свого ПК (SelfUpdate).
+ * - оновлюється одним натисканням: новий APK бере у свого ПК (SelfUpdate);
+ * - новий ПК додається камерою: сторінка сама зчитує його QR-код (камеру даємо лише їй).
  */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String ORIGIN = "https://" + HOST;
     private static final int BG = 0xFF0E1014;
     private static final int MAX_RESPONSE = 1 << 20;
+    private static final int REQ_CAMERA = 7;
 
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private WebView web;
     private SelfUpdate update;
     private volatile boolean volumeKeys;
     private long lastVolume;
+    private PermissionRequest pendingCamera; // сторінка просить камеру, а Android ще питає дозволу
 
     @Override
     protected void onCreate(Bundle state) {
@@ -76,8 +84,10 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setSupportZoom(false);
+        s.setMediaPlaybackRequiresUserGesture(false); // відео з камери під час сканування
         web.addJavascriptInterface(new Bridge(), "PultApp");
         web.setWebViewClient(new Client());
+        web.setWebChromeClient(new Chrome());
         update = new SelfUpdate(this, pool, this::postUpdate);
 
         JSONArray pcs = new JSONArray();
@@ -246,6 +256,61 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ---------------------------------------------------------------- камера для QR-коду
+
+    private final class Chrome extends WebChromeClient {
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            runOnUiThread(() -> {
+                boolean video = false;
+                for (String r : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {
+                        video = true;
+                    } else {
+                        video = false; // мікрофон чи щось інше — не даємо
+                        break;
+                    }
+                }
+                Uri origin = request.getOrigin();
+                if (!video || origin == null || !HOST.equals(origin.getHost())) {
+                    request.deny(); // камеру — лише власній сторінці пульта
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[] {PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    return;
+                }
+                if (pendingCamera != null) {
+                    pendingCamera.deny();
+                }
+                pendingCamera = request;
+                requestPermissions(new String[] {Manifest.permission.CAMERA}, REQ_CAMERA);
+            });
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (request == pendingCamera) {
+                pendingCamera = null;
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != REQ_CAMERA || pendingCamera == null) {
+            return;
+        }
+        PermissionRequest r = pendingCamera;
+        pendingCamera = null;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            r.grant(new String[] {PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+        } else {
+            r.deny();
+        }
+    }
+
     // ---------------------------------------------------------------- сторінка й зв'язок з ПК
 
     private final class Client extends WebViewClient {
@@ -360,6 +425,19 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public int appVersion() {
             return (int) update.installedVersion();
+        }
+
+        /** Камеру заборонено «назавжди»: відкрити налаштування застосунку, щоб дозволити її там. */
+        @JavascriptInterface
+        public void cameraSettings() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", getPackageName(), null)));
+                } catch (RuntimeException ignored) {
+                    // немає такого екрана
+                }
+            });
         }
 
         /** «Оновити застосунок»: url — http://ПК/pult.apk?k=ключ. */

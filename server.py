@@ -344,6 +344,43 @@ class NetworkCheck:
 
 # ---------------------------------------------------------------- логіка
 
+SESSION_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+                "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
+
+
+def session_env() -> dict:
+    """Оточення графічного сеансу Linux. Служба systemd --user стартує ще до того, як GNOME
+    передасть їй DISPLAY і WAYLAND_DISPLAY, тож беремо їх у systemd на момент запиту."""
+    env = dict(os.environ)
+    try:
+        out = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True,
+                             timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return env
+    for line in out.splitlines():
+        name, sep, value = line.partition("=")
+        if sep and name in SESSION_VARS and not env.get(name) and not value.startswith("$'"):
+            env[name] = value
+    return env
+
+
+def open_on_screen(url: str) -> None:
+    """Відкрити сторінку в браузері на екрані ПК."""
+    if os.name == "nt":
+        if not webbrowser.open(url):
+            raise ControlError("Не вдалося відкрити браузер на ПК")
+        return
+    env = session_env()
+    for cmd in (["xdg-open", url], ["gio", "open", url]):
+        try:
+            subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+        except OSError:
+            continue
+    raise ControlError("Не вдалося відкрити браузер на ПК. Відкрий сторінку з QR-кодом сам: ./start.sh")
+
+
 class App:
     def __init__(self, backend, cfg: dict, port: int) -> None:
         self.backend = backend
@@ -360,6 +397,7 @@ class App:
         self.stop = lambda: None
         self.restart_requested = False
         self.phone_seen: float | None = None  # коли телефон востаннє звертався до пульта
+        self._qr_shown = -1e9                 # коли востаннє показували QR-код на прохання телефона
         minutes = cfg.get("keep_awake_minutes", 30)
         self.keep_awake_s = max(0, min(int(minutes), 24 * 60)) * 60 if isinstance(minutes, int) else 1800
 
@@ -369,6 +407,21 @@ class App:
         keep_awake = getattr(self.backend, "keep_awake", None)
         if keep_awake and self.keep_awake_s:
             keep_awake(self.keep_awake_s)
+
+    def show_qr(self) -> None:
+        """Застосунок на телефоні просить показати QR-код, щоб відсканувати його своєю камерою.
+        Ключа телефон ще не знає, тож це без ключа, але сторінка з QR-кодом відкривається лише
+        на екрані самого ПК: відсканувати її може тільки той, хто поруч. Не частіше ніж раз на 10 с."""
+        now = time.monotonic()
+        if now - self._qr_shown < 10:
+            return
+        self._qr_shown = now
+        url = f"http://127.0.0.1:{self.port}/connect"
+        if self.backend.demo:
+            log(f"Демо: телефон попросив показати QR-код ({url})")
+            return
+        log("Телефон попросив показати QR-код: відкриваю сторінку з ним")
+        open_on_screen(url)
 
     def hello(self) -> dict:
         """Відкрита інформація про ПК (без ключа) — для перемикача й пошуку в мережі."""
@@ -576,6 +629,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._open_settings(raw)
         if url.path == "/connect/update":
             return self._local_update(raw)
+        if url.path == "/api/show_qr":  # без ключа: див. App.show_qr
+            try:
+                self.app.show_qr()
+            except ControlError as e:
+                return self._json(409, {"ok": False, "error": str(e)})
+            return self._json(200, {"ok": True, **self.app.hello()})
         if not self._authorized(parse_qs(url.query)):
             return self._json(401, UNAUTHORIZED)
         if url.path == "/api/quit" and not self._is_local():
