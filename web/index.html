@@ -878,6 +878,31 @@ document.querySelectorAll('[data-act]').forEach((btn) => {
 
 // ---------- яскравість
 const sliders = [];
+let monSig = '';          // які монітори показано: якщо список той самий, повзунки не перебудовуємо
+let monTouched = 0;       // коли востаннє рухали яскравість на телефоні (мс)
+let monDeferred = null;   // новий список моніторів, поки палець на повзунку
+const brightQueue = {};   // монітор → { busy, value }: на ПК летить не більше одного запиту, останнє значення перемагає
+
+// Надіслати яскравість. Поки попередній запит у дорозі, нові значення лише запам'ятовуємо,
+// а щойно він повернувся — шлемо останнє. Так повзунок встигає за пальцем без черги з застарілих значень.
+function brightSend(display, value) {
+  monTouched = Date.now();
+  const key = String(display);
+  const q = brightQueue[key] || (brightQueue[key] = { busy: false, value: null, sent: null });
+  if (display === null) Object.values(brightQueue).forEach((o) => { if (o !== q) o.value = null; });
+  q.value = value;
+  if (q.busy) return;
+  const go = () => {
+    if (q.value === null || q.value === q.sent) { q.busy = false; q.value = null; return; }
+    q.busy = true;
+    q.sent = q.value;
+    q.value = null;
+    api('/api/brightness', { display, value: q.sent })
+      .catch((e) => { q.sent = null; fail(e); })
+      .finally(() => { monTouched = Date.now(); go(); });
+  };
+  go();
+}
 
 function hint(text, isError) {
   const p = document.createElement('p');
@@ -913,34 +938,52 @@ function makeSlider(m) {
   };
   paint();
 
-  // поки тягнеш — надсилаємо не частіше ніж раз на 180 мс, після відпускання — точне значення
-  let lastSent = 0, pending = null;
-  const push = () => {
-    clearTimeout(pending);
-    pending = null;
-    lastSent = Date.now();
-    api('/api/brightness', { display: m.index, value: Number(input.value) }).catch(fail);
-  };
+  const push = () => brightSend(m.index, Number(input.value));
   input.addEventListener('input', () => {
     paint();
     if (m.index === null) sliders.forEach((s) => { if (s.index !== null) s.set(input.value); });
-    const wait = 180 - (Date.now() - lastSent);
-    if (wait <= 0) push();
-    else if (!pending) pending = setTimeout(push, wait);
+    push();
   });
-  input.addEventListener('change', push);
+  input.addEventListener('change', () => { push(); setTimeout(flushMonitors, 1600); });
 
-  sliders.push({ index: m.index, set(v) { if (ok) { input.value = v; paint(); } } });
+  sliders.push({ index: m.index, set(v) { if (ok && v !== null && v !== undefined) { input.value = v; paint(); } } });
   return wrap;
+}
+
+// замість повзунків — підказка (ПК не відповідає тощо)
+function monitorsNote(...nodes) {
+  monSig = '';
+  monDeferred = null;
+  sliders.length = 0;
+  $('#monitors').replaceChildren(...nodes);
+}
+
+// новий список з ПК відкладено, поки рухали повзунок, — показати його тепер
+function flushMonitors() {
+  if (monDeferred && Date.now() - monTouched >= 1500) { const d = monDeferred; monDeferred = null; renderMonitors(...d); }
 }
 
 function renderMonitors(list, error) {
   const box = $('#monitors');
+  const usable = list.filter((m) => m.brightness !== null && m.brightness !== undefined && !m.off);
+  const avg = usable.length ? Math.round(usable.reduce((s, m) => s + m.brightness, 0) / usable.length) : null;
+  const sig = JSON.stringify([list.map((m) => [m.index, m.name, !!m.off, m.brightness === null || m.brightness === undefined]),
+    usable.length > 1, error || '']);
+  if (Date.now() - monTouched < 1500) {  // палець ще на повзунку (чи щойно відпустив): нічого не смикаємо
+    monDeferred = [list, error];
+    setTimeout(flushMonitors, 1600);
+    return;
+  }
+  monDeferred = null;
+  if (sig === monSig && sliders.length) {  // ті самі монітори — лише нові значення, без перебудови
+    sliders.forEach((s) => s.set(s.index === null ? avg : (list.find((m) => m.index === s.index) || {}).brightness));
+    renderPower(list.length > 1 ? list.filter((m) => m.power) : []);
+    return;
+  }
+  monSig = sig;
   box.textContent = '';
   sliders.length = 0;
-  const usable = list.filter((m) => m.brightness !== null && m.brightness !== undefined && !m.off);
   if (usable.length > 1) {
-    const avg = Math.round(usable.reduce((s, m) => s + m.brightness, 0) / usable.length);
     box.append(makeSlider({ index: null, name: 'Усі монітори', brightness: avg }));
   }
   list.forEach((m) => box.append(makeSlider(m)));
@@ -995,7 +1038,7 @@ $('#presets').addEventListener('click', (e) => {
   if (!b) return;
   buzz(); flash(b);
   sliders.forEach((s) => s.set(b.dataset.b));
-  api('/api/brightness', { display: null, value: Number(b.dataset.b) }).catch(fail);
+  brightSend(null, Number(b.dataset.b));
 });
 
 // ---------- розумна лампа (керує нею ПК напряму через Wi-Fi)
@@ -1617,7 +1660,7 @@ async function refresh(allowSwitch) {
   renderHeader();
   if (!pc) {
     showBanner(APP ? '' : linkProblem || 'Відкрий пульт за посиланням із QR-коду, який показує ПК (на Windows: Пуск → «Пульт ПК»).');
-    $('#monitors').replaceChildren();
+    monitorsNote();
     renderPower([]);
     renderWarnings([]);
     renderLamps(null, 'nopc');
@@ -1633,11 +1676,13 @@ async function refresh(allowSwitch) {
     renderWarnings(s.warnings);
     clearTimeout(monitorsRetry);
     if (s.monitors_pending) {  // ПК щойно запустився й ще читає яскравість — перепитаємо
-      $('#monitors').replaceChildren(hint('Читаю яскравість моніторів…'));
+      monitorsNote(hint('Читаю яскравість моніторів…'));
       $('#presets').hidden = true;
       monitorsRetry = setTimeout(() => { if (!document.hidden) refresh(false); }, 2000);
     } else {
       renderMonitors(s.monitors || [], s.brightness_error);
+      // показано останні відомі значення, а ПК тим часом перечитує монітори — свіжі заберемо трохи згодом
+      if (s.monitors_stale) monitorsRetry = setTimeout(() => { if (!document.hidden) refresh(false); }, 2000);
     }
     setTimer(s.sleep_in);
     renderLamps(s.lamps, 'old', asked);
@@ -1655,7 +1700,7 @@ async function refresh(allowSwitch) {
       if (st === 'ok') showBanner(`Ключ для «${label(pc)}» не підходить. Відскануй QR-код на цьому ПК ще раз.`);
     }
     const st = status[pc.id];
-    $('#monitors').replaceChildren(hint(st === 'other' ? `Зараз на цьому ПК увімкнено «${otherName[pc.id]}».`
+    monitorsNote(hint(st === 'other' ? `Зараз на цьому ПК увімкнено «${otherName[pc.id]}».`
       : st === 'off' ? 'ПК не відповідає.' : e.message, true));
     renderPower([]);
     renderWarnings([]);
@@ -1685,7 +1730,7 @@ function switchTo(id) {
   closeSheet();
   showBanner('');
   $('#merge').hidden = true;
-  $('#monitors').replaceChildren(hint('Читаю монітори…'));
+  monitorsNote(hint('Читаю монітори…'));
   renderPower([]);
   renderLamps(null, 'wait');
   refresh(false);

@@ -608,7 +608,7 @@ class Device:
             if data is None:
                 if msg.cmd in (wire_cmd, CONTROL, CONTROL_NEW):
                     acked = True
-                    deadline = min(deadline, time.monotonic() + 1.2)  # ще трохи чекаємо на новий стан
+                    deadline = min(deadline, time.monotonic() + 0.6)  # трохи чекаємо на стан (пізній забере наступний запит)
                 continue
             got = data.get("dps")
             if isinstance(got, dict):
@@ -624,7 +624,7 @@ class Device:
             if cmd == CONTROL and msg.cmd == STATUS and isinstance(got, dict):
                 if not dps or all(k in result for k in dps):
                     return result
-                deadline = min(deadline, time.monotonic() + 0.8)
+                deadline = min(deadline, time.monotonic() + 0.3)
 
     def _with_retry(self, cmd: int, dps: dict | None) -> dict:
         self.last_used = time.monotonic()

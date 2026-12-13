@@ -13,7 +13,7 @@ import time
 import winreg
 from ctypes import wintypes
 
-from controls import ControlError, log
+from controls import ControlError, PowerShell, PowerShellDown, log
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -270,14 +270,47 @@ def _powershell(command: str) -> subprocess.CompletedProcess:
                           creationflags=CREATE_NO_WINDOW)
 
 
+_PS = PowerShell(flags=CREATE_NO_WINDOW)  # одна PowerShell на весь час: нова щоразу — це секунда
+LAPTOP_GET = ("(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness -ErrorAction Stop "
+              "| Select-Object -First 1).CurrentBrightness")
+
+
 def _laptop_brightness() -> int | None:
     """Яскравість вбудованого екрана ноутбука (WMI). None — такого екрана немає."""
     try:
-        out = _powershell("(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness "
-                          "-ErrorAction Stop | Select-Object -First 1).CurrentBrightness").stdout.strip()
-        return int(out) if out.isdigit() else None
-    except (OSError, subprocess.SubprocessError):
+        out = _PS.run(LAPTOP_GET).strip()
+    except PowerShellDown:
+        try:
+            out = _powershell(LAPTOP_GET).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+    except ControlError:
         return None
+    return int(out) if out.isdigit() else None
+
+
+def _laptop_set(value: int) -> None:
+    """Яскравість екрана ноутбука. Об'єкт WMI тримаємо в запущеній PowerShell, тож крок — мілісекунди."""
+    value = max(0, min(int(value), 100))
+    cmd = ("if(-not $global:pultBM){$global:pultBM=Get-CimInstance -Namespace root/wmi "
+           "-ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1};"
+           "Invoke-CimMethod -InputObject $global:pultBM -MethodName WmiSetBrightness "
+           f"-Arguments @{{Timeout=[uint32]0;Brightness=[byte]{value}}} -ErrorAction Stop | Out-Null")
+    for attempt in range(2):
+        try:
+            _PS.run(cmd)
+            return
+        except PowerShellDown:
+            break
+        except ControlError:
+            try:
+                _PS.run("$global:pultBM=$null")  # об'єкт застарів (екрани перемикали) — візьмемо новий
+            except ControlError:
+                break
+    if _powershell("Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | "
+                   f"Invoke-CimMethod -MethodName WmiSetBrightness "
+                   f"-Arguments @{{Timeout=[uint32]0; Brightness=[byte]{value}}} | Out-Null").returncode:
+        raise ControlError("Не вдалося змінити яскравість екрана ноутбука")
 
 
 class WinBrightness:
@@ -348,9 +381,11 @@ class WinBrightness:
             time.sleep(0.05)
         return None
 
-    def monitors(self) -> list[dict]:
+    def monitors(self, between=None) -> list[dict]:
         listed = []
         for m in self._list():
+            if between:
+                between()  # нове значення з повзунка — не чекаючи кінця читання
             if m["key"] in self._off:  # вимкнений монітор не смикаємо
                 listed.append((m, self._last.get(m["key"])))
                 continue
@@ -372,15 +407,13 @@ class WinBrightness:
     def set_brightness(self, display: int | None, value: int) -> None:
         visible = self._visible or self._list()
         targets = visible if display is None else visible[display:display + 1]
-        for m in targets:
-            if m["key"] in self._off or m["kind"] == "ghost":
+        current = {m["key"]: m for m in self._monitors}  # список могли щойно перечитати: беремо свіжі дескриптори
+        for v in targets:
+            m = current.get(v["key"])
+            if m is None or m["key"] in self._off or m["kind"] == "ghost":
                 continue
             if m["kind"] == "laptop":
-                if _powershell("Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | "
-                               f"Invoke-CimMethod -MethodName WmiSetBrightness "
-                               f"-Arguments @{{Timeout=[uint32]0; Brightness=[byte]{int(value)}}} | Out-Null"
-                               ).returncode:
-                    raise ControlError("Не вдалося змінити яскравість екрана ноутбука")
+                _laptop_set(value)
             elif not dxva2.SetVCPFeature(m["handle"], VCP_BRIGHTNESS, round(value * m["max"] / 100)):
                 time.sleep(0.05)
                 if not dxva2.SetVCPFeature(m["handle"], VCP_BRIGHTNESS, round(value * m["max"] / 100)):

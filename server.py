@@ -28,7 +28,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -142,62 +142,145 @@ def lan_ips() -> list[str]:
 class BrightnessService:
     """Усі звернення до моніторів — з одного потоку: DDC/CI повільний і не любить паралельності.
 
-    Поки повзунок рухається, телефон шле багато значень; застосовуємо лише останнє.
-    Читання яскравості буває повільним (екран ноутбука — через PowerShell, DDC/CI — секунди),
-    тож телефон на нього довго не чекає: отримує останні відомі значення, а свіжі прийдуть згодом.
+    Запис яскравості важливіший за все інше: поки повзунок рухається, телефон шле багато значень,
+    застосовуємо лише останнє — і одразу, навіть посеред читання (між моніторами). Читання буває
+    повільним, тож телефон на нього майже не чекає: отримує останні відомі значення (вже з тими,
+    що щойно виставили), а свіжі прийдуть під час наступного оновлення.
     """
 
-    WAIT = 2.5  # стільки відповідь телефону може чекати на свіже читання
+    WAIT_FIRST = 2.5  # перше читання: показати ще нічого, тож чекаємо довше
+    WAIT = 0.3        # далі — відповідаємо майже одразу тим, що знаємо
+    REREAD = 3.0      # с: частіше не перечитуємо (телефон питає стан кілька разів поспіль)
 
     def __init__(self, backend) -> None:
         self._backend = backend
-        self._pool = ThreadPoolExecutor(max_workers=1, initializer=backend.thread_init)
-        self._lock = threading.Lock()
-        self._pending: dict[int | None, int] = {}
-        self._scheduled = False
-        self._reading: Future | None = None
-        self._known: list[dict] | None = None  # останній прочитаний список; None — ще не читали
+        self._cv = threading.Condition()
+        self._pending: dict[int | None, int] = {}   # що виставити (останнє значення перемагає)
+        self._jobs: list[tuple] = []                 # увімкнути/вимкнути монітор тощо
+        self._read_future: Future | None = None
+        self._read_wanted = False
+        self._read_done_at = 0.0
+        self._known: list[dict] | None = None        # останній прочитаний список; None — ще не читали
+        self._set_at: dict[int | None, tuple[int, float]] = {}  # що й коли виставили з телефона
         self.last_error: str | None = None
+        threading.Thread(target=self._run, daemon=True, name="brightness").start()
 
     def prefetch(self) -> None:
         """Прочитати монітори одразу після запуску, щоб телефон не чекав на перше читання."""
-        self._read()
+        self._request_read(force=True)
 
-    def _read(self) -> Future:
-        with self._lock:
-            if self._reading is None or self._reading.done():
-                self._reading = self._pool.submit(self._backend.monitors)
-                self._reading.add_done_callback(self._remember)
-            return self._reading
+    # --- робочий потік
+    def _run(self) -> None:
+        self._backend.thread_init()
+        while True:
+            with self._cv:
+                while not (self._pending or self._jobs or self._read_wanted):
+                    self._cv.wait()
+                job = self._jobs.pop(0) if not self._pending and self._jobs else None
+                read = None
+                if not self._pending and job is None:
+                    self._read_wanted = False
+                    read = self._read_future
+            if job is not None:
+                fn, args, fut = job
+                try:
+                    fut.set_result(fn(*args))
+                except BaseException as e:  # noqa: BLE001
+                    fut.set_exception(e)
+            elif read is not None:
+                self._do_read(read)
+            else:
+                self._apply()
 
-    def _remember(self, future: Future) -> None:
-        if not future.cancelled() and future.exception() is None:
-            self._known = future.result()
+    def _apply(self) -> None:
+        with self._cv:
+            pending, self._pending = self._pending, {}
+        for display, value in pending.items():
+            try:
+                self._backend.set_brightness(display, value)
+                self.last_error = None
+            except Exception as e:  # noqa: BLE001
+                self.last_error = f"Не вдалося змінити яскравість: {e}"
+                log(self.last_error)
 
-    def monitors(self, wait: float = WAIT) -> tuple[list[dict] | None, bool]:
+    def _between(self) -> None:
+        """Викликає бекенд між моніторами під час читання: нове значення з повзунка не чекає кінця читання."""
+        if self._pending:
+            self._apply()
+
+    def _do_read(self, fut: Future) -> None:
+        started = time.monotonic()
+        try:
+            result = self._backend.monitors(between=self._between)
+        except BaseException as e:  # noqa: BLE001
+            with self._cv:
+                self._read_done_at = time.monotonic()
+            fut.set_exception(e)
+            return
+        with self._cv:
+            for m in result:  # поки читали, з телефона могли виставити нове — воно новіше за прочитане
+                cands = (self._set_at.get(m.get("index")), self._set_at.get(None))
+                newer = [v for v in cands if v and v[1] > started]
+                if newer and not m.get("off") and m.get("brightness") is not None:
+                    m["brightness"] = max(newer, key=lambda v: v[1])[0]
+            self._known = result
+            self._read_done_at = time.monotonic()
+        fut.set_result(result)
+
+    def _request_read(self, force: bool = False) -> Future:
+        with self._cv:
+            if self._read_future is not None and not self._read_future.done():
+                return self._read_future
+            if (not force and self._known is not None
+                    and time.monotonic() - self._read_done_at < self.REREAD):
+                done: Future = Future()
+                done.set_result(self._known)
+                return done
+            self._read_future = Future()
+            self._read_wanted = True
+            self._cv.notify_all()
+            return self._read_future
+
+    def _copy(self, items: list[dict] | None) -> list[dict] | None:
+        with self._cv:
+            return None if items is None else [dict(m) for m in items]
+
+    def monitors(self, wait: float | None = None) -> tuple[list[dict] | None, bool]:
         """(монітори, чи читання ще триває). Якщо свіжі дані не встигли, — попередні
         (None, коли ще жодного разу не прочиталося)."""
-        future = self._read()
+        future = self._request_read()
+        if wait is None:
+            wait = self.WAIT if self._known is not None else self.WAIT_FIRST
         try:
-            return future.result(wait), False
+            return self._copy(future.result(wait)), False
         except FutureTimeout:
-            return self._known, True
+            return self._copy(self._known), True
 
     def set(self, display: int | None, value: int) -> None:
-        with self._lock:
+        now = time.monotonic()
+        with self._cv:
             if display is None:
                 self._pending.clear()
             self._pending[display] = value
-            if self._scheduled:
-                return
-            self._scheduled = True
-        self._pool.submit(self._flush)
+            self._set_at[display] = (value, now)
+            for m in self._known or []:  # телефон одразу бачить нове значення, без читання
+                if (display is None or m.get("index") == display) and not m.get("off") \
+                        and m.get("brightness") is not None:
+                    m["brightness"] = value
+            self._cv.notify_all()
+
+    def _submit(self, fn, *args) -> Future:
+        fut: Future = Future()
+        with self._cv:
+            self._jobs.append((fn, args, fut))
+            self._cv.notify_all()
+        return fut
 
     def power(self, display: int, on: bool, wait: float = 15) -> None:
         """Вимкнути/увімкнути один монітор. Чекаємо результат, щоб телефон показав помилку, якщо що."""
         if not hasattr(self._backend, "set_power"):
             raise ControlError("Цей ПК не вміє вимикати монітори окремо")
-        future = self._pool.submit(self._backend.set_power, display, on)
+        future = self._submit(self._backend.set_power, display, on)
         try:
             future.result(wait)
         except FutureTimeout:
@@ -206,11 +289,14 @@ class BrightnessService:
             raise
         except Exception as e:  # noqa: BLE001
             raise ControlError(f"Не вдалося {'увімкнути' if on else 'вимкнути'} монітор: {e or type(e).__name__}")
+        finally:
+            with self._cv:
+                self._read_done_at = 0.0  # стан змінився — наступне оновлення перечитає монітори
 
     def power_restore(self) -> None:
         """Увімкнути монітори, вимкнені окремо (кнопка «Увімкнути»)."""
         if hasattr(self._backend, "power_restore"):
-            self._pool.submit(self._safe, self._backend.power_restore)
+            self._submit(self._safe, self._backend.power_restore)
 
     @staticmethod
     def _safe(fn) -> None:
@@ -218,17 +304,6 @@ class BrightnessService:
             fn()
         except Exception as e:  # noqa: BLE001
             log("Не вдалося увімкнути монітори:", e)
-
-    def _flush(self) -> None:
-        with self._lock:
-            pending, self._pending, self._scheduled = self._pending, {}, False
-        for display, value in pending.items():
-            try:
-                self._backend.set_brightness(display, value)
-                self.last_error = None
-            except Exception as e:  # noqa: BLE001
-                self.last_error = f"Не вдалося змінити яскравість: {e}"
-                log(self.last_error)
 
 
 class SleepTimer:
@@ -474,12 +549,13 @@ class App:
 
     def state(self) -> dict:
         monitors: list[dict] = []
-        reading = False
+        reading = stale = False
         error = None
         try:
             found, busy = self.brightness.monitors()
             monitors = found or []
             reading = busy and found is None  # перше читання ще триває: телефон спитає ще раз
+            stale = busy and found is not None  # показуємо відоме, свіже ще читається
         except ControlError as e:
             error = str(e)
         except Exception as e:  # noqa: BLE001
@@ -490,6 +566,7 @@ class App:
             "warnings": self.backend.warnings(),
             "monitors": monitors,
             "monitors_pending": reading,
+            "monitors_stale": stale,
             "brightness_error": error or self.brightness.last_error,
             "sleep_in": self.sleep.remaining(),
             "platform": self.backend.name,
@@ -555,6 +632,10 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "PCRemote/1.0"
+    # З'єднання з телефоном живе довго (keep-alive), а відповідь іде двома шматками (заголовки й тіло).
+    # З алгоритмом Нейгла другий шматок чекав, поки телефон підтвердить перший, а телефон підтверджує
+    # із затримкою (~40 мс): так кожне натискання запізнювалося на 40 мс.
+    disable_nagle_algorithm = True
     app: App
 
     def log_message(self, format, *args) -> None:  # noqa: A002  кожен запит не логуємо
@@ -572,9 +653,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
         else:
             self.send_header("X-Frame-Options", "DENY")
-        self.end_headers()
+        self._headers_buffer.append(b"\r\n")  # заголовки й тіло — одним записом
         if self.command != "HEAD":
-            self.wfile.write(body)
+            self._headers_buffer.append(body)
+        self.flush_headers()
 
     def _json(self, code: int, obj: dict) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")

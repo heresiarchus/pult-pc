@@ -5,11 +5,15 @@
 """
 from __future__ import annotations
 
+import os
+import queue
 import re
+import subprocess
 import sys
+import threading
 import time
 
-VERSION = "2.6.1"
+VERSION = "2.6.2"
 
 # Звідки пульт бере оновлення: розділ Releases цього репозиторію на GitHub (див. updater.py).
 UPDATE_REPO = "heresiarchus/pult-pc"
@@ -52,6 +56,80 @@ def log(*args) -> None:
         print(time.strftime("%H:%M:%S"), *args, file=sys.stderr, flush=True)
 
 
+class PowerShellDown(ControlError):
+    """Сама PowerShell не запустилась чи не відповідає (а не команда в ній завершилась помилкою)."""
+
+
+class PowerShell:
+    """Одна запущена PowerShell на весь час роботи пульта (Windows). Запуск нової — до секунди,
+    а рядок у вже запущеній виконується за десятки мілісекунд: повзунок яскравості екрана
+    ноутбука інакше відставав би на секунду. Виконує лише наші власні команди, по рядку."""
+
+    EXE = "powershell"
+    MARK = "PULT:"
+    LOOP = (
+        "$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+        "while($true){$l=[Console]::In.ReadLine();if($null -eq $l){break};"
+        "try{$r=@(Invoke-Expression $l) -join ' ';[Console]::Out.WriteLine('PULT:OK '+$r)}"
+        "catch{[Console]::Out.WriteLine('PULT:ERR '+(($_.Exception.Message -split [char]10)[0]))};"
+        "[Console]::Out.Flush()}"
+    )
+
+    def __init__(self, exe: str | None = None, flags: int = 0) -> None:
+        self.exe = exe or self.EXE
+        self.flags = flags
+        self._proc: subprocess.Popen | None = None
+        self._lines: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+
+    def _start(self) -> None:
+        try:
+            proc = subprocess.Popen([self.exe, "-NoProfile", "-NonInteractive", "-Command", self.LOOP],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    creationflags=self.flags)
+        except OSError as e:
+            raise PowerShellDown(f"PowerShell не запускається: {e}") from e
+        lines: queue.Queue = queue.Queue()
+
+        def read() -> None:
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if line.startswith(self.MARK):
+                    lines.put(line[len(self.MARK):])
+            lines.put(None)
+
+        threading.Thread(target=read, daemon=True, name="powershell").start()
+        self._proc, self._lines = proc, lines
+
+    def close(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    def run(self, command: str, timeout: float = 10.0) -> str:
+        """Виконати рядок PowerShell; повертає те, що він вивів (в один рядок)."""
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                self._start()
+            assert self._proc is not None and self._proc.stdin is not None
+            try:
+                self._proc.stdin.write(command.encode("utf-8") + b"\n")
+                self._proc.stdin.flush()
+                line = self._lines.get(timeout=timeout)
+            except (OSError, queue.Empty):
+                line = None
+            if line is None:
+                self.close()
+                raise PowerShellDown("PowerShell не відповідає")
+            if line.startswith("OK"):
+                return line[3:]
+            raise ControlError(line[4:] if line.startswith("ERR ") else line)
+
+
 class DemoBackend:
     """Нічого не робить з ПК: лише показує в консолі, що натиснуто."""
 
@@ -71,12 +149,21 @@ class DemoBackend:
     def warnings(self) -> list[str]:
         return []
 
-    def monitors(self) -> list[dict]:
-        time.sleep(0.05)
-        return [dict(m) for m in self._monitors]
+    # затримки DDC/CI (с): читання одного монітора й запис; для перевірки можна задати через змінні
+    READ_S = float(os.environ.get("PULT_DEMO_READ_S") or 0.05)
+    WRITE_S = float(os.environ.get("PULT_DEMO_WRITE_S") or 0.06)
+
+    def monitors(self, between=None) -> list[dict]:
+        out = []
+        for m in self._monitors:
+            if between:
+                between()
+            time.sleep(self.READ_S)
+            out.append(dict(m))
+        return out
 
     def set_brightness(self, display: int | None, value: int) -> None:
-        time.sleep(0.15)  # DDC/CI на справжньому моніторі теж не миттєвий
+        time.sleep(self.WRITE_S)  # DDC/CI на справжньому моніторі теж не миттєвий
         for m in self._monitors:
             if (display is None or m["index"] == display) and not m["off"]:
                 m["brightness"] = value

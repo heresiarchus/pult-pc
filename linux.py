@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import re
@@ -146,6 +147,13 @@ class VirtualKeyboard:
         self._fd = fd
         return fd
 
+    def warm(self) -> None:
+        try:
+            with self._lock:
+                self._open()
+        except (ControlError, OSError) as e:
+            log("Віртуальна клавіатура:", e)
+
     def _emit(self, fd: int, etype: int, code: int, value: int) -> None:
         os.write(fd, struct.pack("llHHi", 0, 0, etype, code, value))
 
@@ -167,6 +175,28 @@ class VirtualKeyboard:
 
 # ---------------------------------------------------------------- яскравість
 
+I2C_SLAVE = 0x0703
+DDC_ADDR = 0x37      # DDC/CI на шині I2C монітора
+DDC_GAP = 0.05       # с: стільки монітору треба між командами (за стандартом DDC/CI)
+VCP_BRIGHTNESS = 0x10
+
+
+def _drm_signature() -> str:
+    """Які монітори підключено (роз'єм + EDID): дешево, з /sys. Змінилось — шукаємо монітори заново."""
+    parts = []
+    for path in sorted(glob.glob("/sys/class/drm/card*-*")):
+        try:
+            with open(os.path.join(path, "status")) as f:
+                if f.read().strip() != "connected":
+                    continue
+            with open(os.path.join(path, "edid"), "rb") as f:
+                edid = f.read()
+        except OSError:
+            continue
+        parts.append(os.path.basename(path) + ":" + hashlib.md5(edid).hexdigest()[:10])
+    return ",".join(parts)
+
+
 class LinuxBrightness:
     """Зовнішні монітори — ddcutil (DDC/CI), екран ноутбука — /sys/class/backlight + logind.
 
@@ -181,6 +211,11 @@ class LinuxBrightness:
         self._ddc_max: dict[str, int] = {}
         self._off: dict[str, dict] = {}  # ключ монітора → як його вимкнули (так само й увімкнемо)
         self._last: dict[str, int | None] = {}  # остання відома яскравість
+        self._signature = ""
+        self._redetect_at = 0.0          # коли можна шукати заново через помилку DDC/CI
+        self._i2c: dict[str, int] = {}   # шина → відкритий /dev/i2c-N
+        self._direct: dict[str, bool] = {}  # шина → чи працює DDC/CI напряму (без ddcutil)
+        self._ddc_ready: dict[str, float] = {}  # шина → коли монітор прийме наступну команду
 
     def thread_init(self) -> None:
         pass
@@ -215,8 +250,16 @@ class LinuxBrightness:
         return displays
 
     def _list(self) -> list[dict]:
+        """Монітори. Шукати заново (ddcutil detect — це секунди) лише коли щось змінилося:
+        підключили чи відключили монітор, або котрийсь перестав відповідати."""
         now = time.monotonic()
-        if self._displays is None or now - self._detected_at > 300:
+        sig = _drm_signature()
+        if (self._displays is None or sig != self._signature or now - self._detected_at > 3600
+                or (not sig and now - self._detected_at > 300)
+                or (self._redetect_at and now >= self._redetect_at)):
+            self._redetect_at = 0.0
+            self._signature = sig
+            self._close_i2c()
             displays = self._detect()
             seen = {self._key(d) for d in displays}
             # вимкнений монітор міг перестати відповідати — лишаємо його, щоб можна було увімкнути
@@ -231,17 +274,106 @@ class LinuxBrightness:
                 cur = int(open(os.path.join(d["path"], "brightness")).read())
                 top = int(open(os.path.join(d["path"], "max_brightness")).read())
                 return round(cur * 100 / top) if top else None
-            out = run(["ddcutil", "--bus", d["bus"], "getvcp", "10", "--brief"], timeout=10)
-            m = re.search(r"VCP\s+10\s+C\s+(\d+)\s+(\d+)", out)
-            if not m:
-                return None
-            cur, top = int(m.group(1)), int(m.group(2)) or 100
+            got = self._ddc_get(d["bus"], VCP_BRIGHTNESS)
+            if got is None:
+                out = run(["ddcutil", "--bus", d["bus"], "getvcp", "10", "--brief"], timeout=10)
+                m = re.search(r"VCP\s+10\s+C\s+(\d+)\s+(\d+)", out)
+                if not m:
+                    return None
+                got = int(m.group(1)), int(m.group(2))
+            cur, top = got[0], got[1] or 100
             self._ddc_max[d["bus"]] = top
             return round(cur * 100 / top)
         except (OSError, ValueError, ControlError):
+            if not self._redetect_at:  # монітор міг зникнути — пошукаємо заново, але не частіше ніж раз на хвилину
+                self._redetect_at = time.monotonic() + 60
             return None
 
-    def monitors(self) -> list[dict]:
+    # ------------------------------------------------ DDC/CI напряму через /dev/i2c-N
+    # ddcutil на кожну команду — окрема програма (сотні мс), тож повзунок «їде» ривками.
+    # Напряму команда займає кілька мс; якщо так не вийде (немає доступу, шину тримає драйвер), — ddcutil.
+
+    def _close_i2c(self) -> None:
+        for fd in self._i2c.values():
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._i2c.clear()
+
+    def _i2c_fd(self, bus: str) -> int | None:
+        if self._direct.get(bus) is False:
+            return None
+        fd = self._i2c.get(bus)
+        if fd is None:
+            try:
+                fd = os.open(f"/dev/i2c-{bus}", os.O_RDWR)
+            except OSError:
+                self._direct[bus] = False
+                return None
+            try:
+                fcntl.ioctl(fd, I2C_SLAVE, DDC_ADDR)
+            except OSError:  # адресу тримає драйвер ядра (ddcci) — хай працює ddcutil
+                os.close(fd)
+                self._direct[bus] = False
+                return None
+            self._i2c[bus] = fd
+        return fd
+
+    def _ddc_send(self, bus: str, fd: int, data: bytes) -> None:
+        wait = self._ddc_ready.get(bus, 0.0) - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        packet = bytes([0x51, 0x80 | len(data)]) + data
+        check = DDC_ADDR << 1
+        for b in packet:
+            check ^= b
+        try:
+            os.write(fd, packet + bytes([check]))
+        finally:
+            self._ddc_ready[bus] = time.monotonic() + DDC_GAP
+
+    def _ddc_set(self, bus: str, code: int, value: int) -> bool:
+        """Записати VCP напряму. False — не вийшло (тоді ddcutil)."""
+        fd = self._i2c_fd(bus)
+        if fd is None:
+            return False
+        for attempt in range(2):
+            try:
+                self._ddc_send(bus, fd, bytes([0x03, code, (value >> 8) & 0xFF, value & 0xFF]))
+                self._direct[bus] = True
+                return True
+            except OSError:
+                time.sleep(DDC_GAP)
+        return False
+
+    def _ddc_get(self, bus: str, code: int) -> tuple[int, int] | None:
+        """Прочитати VCP напряму: (поточне, максимум). None — не вийшло (тоді ddcutil)."""
+        fd = self._i2c_fd(bus)
+        if fd is None:
+            return None
+        for attempt in range(3):
+            try:
+                self._ddc_send(bus, fd, bytes([0x01, code]))
+                time.sleep(0.04)  # стандарт: відповідь — не раніше ніж за 40 мс
+                r = os.read(fd, 11)
+            except OSError:
+                time.sleep(DDC_GAP)
+                continue
+            if len(r) < 11 or r[1] & 0x7F == 0:  # «порожня» відповідь: монітор зайнятий
+                time.sleep(DDC_GAP)
+                continue
+            check = 0
+            for b in r[:10]:
+                check ^= b
+            if (r[1] & 0x7F == 8 and r[2] == 0x02 and r[3] == 0 and r[4] == code
+                    and r[10] in (check, check ^ 0x50)):
+                self._direct[bus] = True
+                return (r[8] << 8) | r[9], (r[6] << 8) | r[7]
+            time.sleep(DDC_GAP)
+        return None
+
+    def monitors(self, between=None) -> list[dict]:
         displays = self._list()
         if not displays:
             if not shutil.which("ddcutil"):
@@ -250,6 +382,8 @@ class LinuxBrightness:
                                "й перевір, що запускав install-linux.sh.")
         result = []
         for i, d in enumerate(displays):
+            if between:
+                between()  # нове значення з повзунка — не чекаючи кінця читання
             key = self._key(d)
             off = key in self._off
             if off:  # вимкнений монітор не смикаємо: показуємо яскравість, яка була
@@ -270,7 +404,7 @@ class LinuxBrightness:
                 f.write(str(raw))
 
     def set_brightness(self, display: int | None, value: int) -> None:
-        displays = self._list()
+        displays = self._displays if self._displays is not None else self._list()  # без пошуку: швидко
         targets = displays if display is None else displays[display:display + 1]
         for d in targets:
             if self._key(d) in self._off:
@@ -280,8 +414,9 @@ class LinuxBrightness:
                 self._backlight_raw(d, max(1, round(value * top / 100)))  # 0 часто повністю гасить підсвітку
             else:
                 top = self._ddc_max.get(d["bus"], 100)
-                run(["ddcutil", "--bus", d["bus"], "setvcp", "10", str(round(value * top / 100)), "--noverify"],
-                    timeout=10)
+                raw = round(value * top / 100)
+                if not self._ddc_set(d["bus"], VCP_BRIGHTNESS, raw):
+                    run(["ddcutil", "--bus", d["bus"], "setvcp", "10", str(raw), "--noverify"], timeout=10)
 
     # ------------------------------------------------ вимкнути / увімкнути окремий монітор
 
@@ -482,6 +617,8 @@ class LinuxBackend(LinuxBrightness):
     def __init__(self) -> None:
         super().__init__()
         self.keyboard = VirtualKeyboard()
+        if self.keyboard.available():  # створити клавіатуру заздалегідь: інакше перше натискання YouTube чекає 0,7 с
+            threading.Thread(target=self.keyboard.warm, daemon=True, name="keyboard").start()
 
     def warnings(self) -> list[str]:
         notes = []
