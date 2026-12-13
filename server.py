@@ -193,6 +193,32 @@ class BrightnessService:
             self._scheduled = True
         self._pool.submit(self._flush)
 
+    def power(self, display: int, on: bool, wait: float = 15) -> None:
+        """Вимкнути/увімкнути один монітор. Чекаємо результат, щоб телефон показав помилку, якщо що."""
+        if not hasattr(self._backend, "set_power"):
+            raise ControlError("Цей ПК не вміє вимикати монітори окремо")
+        future = self._pool.submit(self._backend.set_power, display, on)
+        try:
+            future.result(wait)
+        except FutureTimeout:
+            pass  # монітор відповідає повільно; стан телефон побачить під час наступного оновлення
+        except ControlError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise ControlError(f"Не вдалося {'увімкнути' if on else 'вимкнути'} монітор: {e or type(e).__name__}")
+
+    def power_restore(self) -> None:
+        """Увімкнути монітори, вимкнені окремо (кнопка «Увімкнути»)."""
+        if hasattr(self._backend, "power_restore"):
+            self._pool.submit(self._safe, self._backend.power_restore)
+
+    @staticmethod
+    def _safe(fn) -> None:
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            log("Не вдалося увімкнути монітори:", e)
+
     def _flush(self) -> None:
         with self._lock:
             pending, self._pending, self._scheduled = self._pending, {}, False
@@ -482,6 +508,11 @@ class App:
                     raise ControlError("Невідома дія")
                 times = max(1, min(int(data.get("times") or 1), 10))
                 self.backend.action(name, times)
+                if name == "screen_on":
+                    self.brightness.power_restore()
+                return {}
+            if path == "/api/monitor_power":
+                self.brightness.power(int(data["display"]), bool(data.get("on")))
                 return {}
             if path == "/api/brightness":
                 value = max(0, min(int(data["value"]), 100))

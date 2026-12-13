@@ -9,7 +9,7 @@ import re
 import sys
 import time
 
-VERSION = "2.4"
+VERSION = "2.5"
 
 # Звідки пульт бере оновлення: розділ Releases цього репозиторію на GitHub (див. updater.py).
 UPDATE_REPO = "heresiarchus/pult-pc"
@@ -61,8 +61,8 @@ class DemoBackend:
 
     def __init__(self) -> None:
         self._monitors = [
-            {"index": 0, "name": "Демо-монітор 27\"", "brightness": 70},
-            {"index": 1, "name": "Демо-монітор 24\"", "brightness": 45},
+            {"index": 0, "name": "Демо-монітор 27\"", "brightness": 70, "power": True, "off": False},
+            {"index": 1, "name": "Демо-монітор 24\"", "brightness": 45, "power": True, "off": False},
         ]
 
     def thread_init(self) -> None:
@@ -78,9 +78,21 @@ class DemoBackend:
     def set_brightness(self, display: int | None, value: int) -> None:
         time.sleep(0.15)  # DDC/CI на справжньому моніторі теж не миттєвий
         for m in self._monitors:
-            if display is None or m["index"] == display:
+            if (display is None or m["index"] == display) and not m["off"]:
                 m["brightness"] = value
         log(f"[демо] яскравість {'усіх моніторів' if display is None else f'монітора {display}'} → {value}%")
+
+    def set_power(self, display: int, on: bool) -> None:
+        if not 0 <= display < len(self._monitors):
+            raise ControlError("Список моніторів змінився. Онови сторінку.")
+        time.sleep(0.3)
+        self._monitors[display]["off"] = not on
+        log(f"[демо] {self._monitors[display]['name']} {'увімкнено' if on else 'вимкнено'}")
+
+    def power_restore(self) -> None:
+        for m in self._monitors:
+            if m["off"]:
+                self.set_power(m["index"], True)
 
     def action(self, name: str, times: int = 1) -> None:
         log(f"[демо] дія: {name}" + (f" ×{times}" if times > 1 else ""))

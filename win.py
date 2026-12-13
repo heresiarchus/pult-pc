@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import subprocess
 import threading
 import time
@@ -89,6 +90,7 @@ ES_DISPLAY_REQUIRED = 0x00000002
 ES_CONTINUOUS = 0x80000000
 EDD_GET_DEVICE_INTERFACE_NAME = 0x00000001
 VCP_BRIGHTNESS = 0x10
+VCP_POWER = 0xD6  # режим живлення: 1 — увімкнено, 4 — сон (DPM off), 5 — вимкнено
 CREATE_NO_WINDOW = 0x08000000
 
 # Медіаклавіші й гучність (як на мультимедійній клавіатурі)
@@ -279,13 +281,20 @@ def _laptop_brightness() -> int | None:
 
 
 class WinBrightness:
-    """Зовнішні монітори — DDC/CI через системну dxva2.dll, екран ноутбука — WMI."""
+    """Зовнішні монітори — DDC/CI через системну dxva2.dll, екран ноутбука — WMI.
+
+    Окремий монітор вимикається командою DDC/CI «режим живлення» (VCP D6): вікна лишаються на місці.
+    Екран ноутбука так не вимкнути — тоді Windows перемикає показ «лише другий екран» (DisplaySwitch),
+    як Win+P; так само, якщо зовнішній монітор команду ігнорує, а поруч є екран ноутбука.
+    """
 
     def __init__(self) -> None:
         self._monitors: list[dict] = []
         self._visible: list[dict] = []  # те, що бачить телефон (індекси повзунків)
         self._listed_at = 0.0
         self._laptop: bool | None = None
+        self._off: dict[str, dict] = {}  # ключ монітора → як його вимкнули
+        self._last: dict[str, int] = {}  # остання відома яскравість
 
     def thread_init(self) -> None:
         pass
@@ -299,6 +308,7 @@ class WinBrightness:
     def _enumerate(self) -> list[dict]:
         self._release()
         monitors = []
+        names: dict[str, int] = {}
         for hmon in _hmonitors():
             count = wintypes.DWORD()
             if not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, ctypes.byref(count)) or not count.value:
@@ -310,11 +320,13 @@ class WinBrightness:
                 name = _monitor_name(hmon, i) or pm.description.strip()
                 if not name or "PnP" in name:
                     name = f"Монітор {len(monitors) + 1}"
-                monitors.append({"kind": "ddc", "handle": pm.handle, "name": name, "max": 100})
+                names[name] = names.get(name, 0) + 1
+                monitors.append({"kind": "ddc", "handle": pm.handle, "name": name, "max": 100,
+                                 "key": f"ddc:{name}:{names[name]}"})
         if self._laptop is None:
             self._laptop = _laptop_brightness() is not None
         if self._laptop:
-            monitors.insert(0, {"kind": "laptop", "name": "Екран ноутбука"})
+            monitors.insert(0, {"kind": "laptop", "name": "Екран ноутбука", "key": "laptop"})
         self._monitors = monitors
         self._listed_at = time.monotonic()
         return monitors
@@ -337,16 +349,32 @@ class WinBrightness:
         return None
 
     def monitors(self) -> list[dict]:
-        listed = [(m, self._read(m)) for m in self._list()]
+        listed = []
+        for m in self._list():
+            if m["key"] in self._off:  # вимкнений монітор не смикаємо
+                listed.append((m, self._last.get(m["key"])))
+                continue
+            value = self._read(m)
+            if value is not None:
+                self._last[m["key"]] = value
+            listed.append((m, value))
         if self._laptop:  # на ноутбуці вбудований екран DDC/CI не має — ховаємо його зайвий дубль
-            listed = [(m, v) for m, v in listed if m["kind"] == "laptop" or v is not None]
+            listed = [(m, v) for m, v in listed if m["kind"] in ("laptop", "ghost") or v is not None
+                      or m["key"] in self._off]
+        present = {m["key"] for m, _ in listed}
+        for key, st in self._off.items():  # вимкнений перемиканням екранів Windows уже не бачить
+            if key not in present:
+                listed.append(({"kind": "ghost", "name": st["name"], "key": key}, self._last.get(key)))
         self._visible = [m for m, _ in listed]
-        return [{"index": i, "name": m["name"], "brightness": v} for i, (m, v) in enumerate(listed)]
+        return [{"index": i, "name": m["name"], "brightness": v, "power": True, "off": m["key"] in self._off}
+                for i, (m, v) in enumerate(listed)]
 
     def set_brightness(self, display: int | None, value: int) -> None:
         visible = self._visible or self._list()
         targets = visible if display is None else visible[display:display + 1]
         for m in targets:
+            if m["key"] in self._off or m["kind"] == "ghost":
+                continue
             if m["kind"] == "laptop":
                 if _powershell("Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | "
                                f"Invoke-CimMethod -MethodName WmiSetBrightness "
@@ -357,6 +385,102 @@ class WinBrightness:
                 time.sleep(0.05)
                 if not dxva2.SetVCPFeature(m["handle"], VCP_BRIGHTNESS, round(value * m["max"] / 100)):
                     raise ControlError(f"«{m['name']}» не відповідає. Увімкни DDC/CI в меню монітора.")
+
+    # ------------------------------------------------ вимкнути / увімкнути окремий монітор
+
+    def set_power(self, display: int, on: bool) -> None:
+        if not self._visible:
+            self.monitors()
+        if not 0 <= display < len(self._visible):
+            raise ControlError("Список моніторів змінився. Онови сторінку.")
+        m = self._visible[display]
+        if on:
+            self._power_on(m, self._off.pop(m["key"], None))
+        elif m["key"] not in self._off:
+            self._off[m["key"]] = self._power_off(m)
+
+    def power_restore(self) -> None:
+        """Увімкнути все, що вимикали окремо (кнопка «Увімкнути» для всіх екранів)."""
+        if not self._off:
+            return
+        self.monitors()
+        for m in list(self._visible):
+            st = self._off.pop(m["key"], None)
+            if st:
+                try:
+                    self._power_on(m, st)
+                except ControlError as e:
+                    log(f"Не вдалося увімкнути «{m['name']}»:", e)
+
+    def _others_on(self, m: dict) -> list[dict]:
+        return [x for x in self._visible if x is not m and x["kind"] != "ghost" and x["key"] not in self._off]
+
+    def _power_off(self, m: dict) -> dict:
+        if m["kind"] == "laptop":
+            if not self._others_on(m):
+                raise ControlError("Екран ноутбука зараз єдиний увімкнений. Для нього є «Вимкнути екран».")
+            _display_switch("/external")
+            self._listed_at = 0.0
+            log("Екран ноутбука вимкнено (Windows: лише другий екран)")
+            return {"how": "switch", "name": m["name"]}
+        if m["kind"] != "ddc":
+            raise ControlError(f"«{m['name']}» уже вимкнено")
+        sent = _set_vcp(m["handle"], VCP_POWER, 4)
+        if sent:
+            time.sleep(1.5)  # даємо монітору заснути, тоді перевіряємо
+            if _get_vcp(m["handle"], VCP_POWER) != 1:
+                log(f"«{m['name']}» вимкнено через DDC/CI")
+                return {"how": "ddc", "name": m["name"]}
+        log(f"«{m['name']}» не вимикається через DDC/CI")
+        laptop = [x for x in self._visible if x["kind"] == "laptop" and x["key"] not in self._off]
+        external = [x for x in self._visible if x["kind"] in ("ddc", "ghost")]
+        if laptop and len(external) == 1:  # ноутбук + один монітор: Win+P «лише екран ПК»
+            _display_switch("/internal")
+            self._listed_at = 0.0
+            log(f"«{m['name']}» вимкнено (Windows: лише екран ноутбука)")
+            return {"how": "switch", "name": m["name"]}
+        raise ControlError(f"«{m['name']}» не вимикається окремо: монітор не виконує команду DDC/CI. "
+                           "Перевір, що DDC/CI увімкнено в меню монітора.")
+
+    def _power_on(self, m: dict, state: dict | None) -> None:
+        how = state["how"] if state else ""
+        if how == "switch" or (not state and m["kind"] in ("laptop", "ghost")):
+            _display_switch("/extend")
+            self._listed_at = 0.0
+        elif m["kind"] == "ddc":
+            if not _set_vcp(m["handle"], VCP_POWER, 1):
+                raise ControlError(f"«{m['name']}» не відповідає. Натисни кнопку живлення на моніторі.")
+        elif m["kind"] == "ghost":
+            raise ControlError(f"Windows більше не бачить «{m['name']}». Натисни кнопку живлення на моніторі.")
+        log(f"«{m['name']}» увімкнено")
+
+
+def _set_vcp(handle, code: int, value: int) -> bool:
+    for attempt in range(2):  # DDC/CI іноді не відповідає з першого разу
+        if dxva2.SetVCPFeature(handle, code, value):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _get_vcp(handle, code: int) -> int | None:
+    current, maximum = wintypes.DWORD(), wintypes.DWORD()
+    for attempt in range(2):
+        if dxva2.GetVCPFeatureAndVCPFeatureReply(handle, code, None, ctypes.byref(current), ctypes.byref(maximum)):
+            return current.value
+        time.sleep(0.05)
+    return None
+
+
+def _display_switch(mode: str) -> None:
+    """Як Win+P: /internal — лише екран ПК, /external — лише другий екран, /extend — розширити."""
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "DisplaySwitch.exe")
+    try:
+        subprocess.run([exe, mode], capture_output=True, timeout=15, stdin=subprocess.DEVNULL,
+                       creationflags=CREATE_NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ControlError(f"Windows не перемкнув екрани: {e}") from None
+    time.sleep(2.5)  # поки Windows перебудує розташування екранів
 
 
 # ---------------------------------------------------------------- не засинати, поки є телефон

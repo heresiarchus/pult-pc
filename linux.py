@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fcntl
 import glob
+import json
 import os
 import re
 import shutil
@@ -167,15 +168,26 @@ class VirtualKeyboard:
 # ---------------------------------------------------------------- яскравість
 
 class LinuxBrightness:
-    """Зовнішні монітори — ddcutil (DDC/CI), екран ноутбука — /sys/class/backlight + logind."""
+    """Зовнішні монітори — ddcutil (DDC/CI), екран ноутбука — /sys/class/backlight + logind.
+
+    Окремий монітор вимикається так, щоб вікна лишились на місці: зовнішній — командою DDC/CI
+    «режим живлення» (VCP D6), екран ноутбука — підсвіткою 0. Якщо монітор команду ігнорує,
+    GNOME вимикає його вихід (як у Параметрах → Дисплеї; вікна переїдуть на інший монітор).
+    """
 
     def __init__(self) -> None:
         self._displays: list[dict] | None = None
         self._detected_at = 0.0
         self._ddc_max: dict[str, int] = {}
+        self._off: dict[str, dict] = {}  # ключ монітора → як його вимкнули (так само й увімкнемо)
+        self._last: dict[str, int | None] = {}  # остання відома яскравість
 
     def thread_init(self) -> None:
         pass
+
+    @staticmethod
+    def _key(d: dict) -> str:
+        return f"bl:{d['dev']}" if d["kind"] == "backlight" else f"ddc:{d['bus']}"
 
     def _detect(self) -> list[dict]:
         displays = []
@@ -190,18 +202,26 @@ class LinuxBrightness:
                 bus = re.search(r"/dev/i2c-(\d+)", block)
                 if not bus:
                     continue
-                name = "Монітор"
+                d = {"kind": "ddc", "bus": bus.group(1), "name": "Монітор", "model": "", "connector": ""}
                 mon = re.search(r"Monitor:\s*(.+)", block)
                 if mon:
                     parts = [p.strip() for p in mon.group(1).split(":")]
-                    name = parts[1] if len(parts) > 1 and parts[1] else parts[0] or name
-                displays.append({"kind": "ddc", "bus": bus.group(1), "name": name})
+                    d["model"] = parts[1] if len(parts) > 1 else ""
+                    d["name"] = d["model"] or parts[0] or d["name"]
+                conn = re.search(r"DRM[ _]connector:\s*(?:card\d+-)?(\S+)", block)
+                if conn:
+                    d["connector"] = conn.group(1)  # як у ядрі: DP-1, HDMI-A-1
+                displays.append(d)
         return displays
 
     def _list(self) -> list[dict]:
         now = time.monotonic()
         if self._displays is None or now - self._detected_at > 300:
-            self._displays = self._detect()
+            displays = self._detect()
+            seen = {self._key(d) for d in displays}
+            # вимкнений монітор міг перестати відповідати — лишаємо його, щоб можна було увімкнути
+            displays += [st["display"] for key, st in self._off.items() if key not in seen]
+            self._displays = displays
             self._detected_at = now
         return self._displays
 
@@ -228,25 +248,228 @@ class LinuxBrightness:
                 raise ControlError("Для яскравості потрібен ddcutil. Запусти install-linux.sh.")
             raise ControlError("Монітор не відповідає по DDC/CI. Увімкни DDC/CI в меню монітора "
                                "й перевір, що запускав install-linux.sh.")
-        return [{"index": i, "name": d["name"], "brightness": self._get(d)} for i, d in enumerate(displays)]
+        result = []
+        for i, d in enumerate(displays):
+            key = self._key(d)
+            off = key in self._off
+            if off:  # вимкнений монітор не смикаємо: показуємо яскравість, яка була
+                value = self._last.get(key)
+            else:
+                value = self._get(d)
+                if value is not None:
+                    self._last[key] = value
+            result.append({"index": i, "name": d["name"], "brightness": value, "power": True, "off": off})
+        return result
+
+    def _backlight_raw(self, d: dict, raw: int) -> None:
+        try:
+            run(["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                 "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", d["dev"], str(raw)])
+        except ControlError:
+            with open(os.path.join(d["path"], "brightness"), "w") as f:
+                f.write(str(raw))
 
     def set_brightness(self, display: int | None, value: int) -> None:
         displays = self._list()
         targets = displays if display is None else displays[display:display + 1]
         for d in targets:
+            if self._key(d) in self._off:
+                continue  # інакше вимкнений екран ноутбука засвітився б знову
             if d["kind"] == "backlight":
                 top = int(open(os.path.join(d["path"], "max_brightness")).read())
-                raw = max(1, round(value * top / 100))  # 0 на ноутбуці часто повністю гасить підсвітку
-                try:
-                    run(["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
-                         "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", d["dev"], str(raw)])
-                except ControlError:
-                    with open(os.path.join(d["path"], "brightness"), "w") as f:
-                        f.write(str(raw))
+                self._backlight_raw(d, max(1, round(value * top / 100)))  # 0 часто повністю гасить підсвітку
             else:
                 top = self._ddc_max.get(d["bus"], 100)
                 run(["ddcutil", "--bus", d["bus"], "setvcp", "10", str(round(value * top / 100)), "--noverify"],
                     timeout=10)
+
+    # ------------------------------------------------ вимкнути / увімкнути окремий монітор
+
+    def set_power(self, display: int, on: bool) -> None:
+        displays = self._list()
+        if not 0 <= display < len(displays):
+            raise ControlError("Список моніторів змінився. Онови сторінку.")
+        d = displays[display]
+        key = self._key(d)
+        if on:
+            self._power_on(d, self._off.pop(key, None))
+        elif key not in self._off:
+            self._off[key] = self._power_off(d)
+
+    def power_restore(self) -> None:
+        """Увімкнути все, що вимикали окремо (кнопка «Увімкнути» для всіх екранів)."""
+        for key in list(self._off):
+            st = self._off.pop(key)
+            try:
+                self._power_on(st["display"], st)
+            except ControlError as e:
+                log(f"Не вдалося увімкнути «{st['display']['name']}»:", e)
+
+    def _power_off(self, d: dict) -> dict:
+        state = {"display": d, "how": ""}
+        if d["kind"] == "backlight":
+            try:
+                state["raw"] = int(open(os.path.join(d["path"], "brightness")).read())
+                self._backlight_raw(d, 0)
+                state["how"] = "backlight"
+                log("Екран ноутбука вимкнено (підсвітка 0)")
+                return state
+            except (OSError, ValueError, ControlError) as e:
+                log("Підсвітку екрана ноутбука не вимкнути:", e)
+        else:
+            try:
+                run(["ddcutil", "--bus", d["bus"], "setvcp", "D6", "04", "--noverify"], timeout=10)
+                time.sleep(1.5)  # даємо монітору заснути, тоді перевіряємо
+                if self._ddc_power(d) != 1:
+                    state["how"] = "ddc"
+                    log(f"«{d['name']}» вимкнено через DDC/CI")
+                    return state
+                log(f"«{d['name']}» не виконав команду DDC/CI на вимкнення")
+            except ControlError as e:
+                log(f"«{d['name']}» не вимикається через DDC/CI:", e)
+        try:
+            state["config"] = mutter_disable(d)
+        except ControlError as e:
+            raise ControlError(f"«{d['name']}» не вимикається окремо: {e}") from None
+        state["how"] = "mutter"
+        log(f"«{d['name']}» вимкнено в налаштуваннях дисплеїв GNOME")
+        return state
+
+    def _power_on(self, d: dict, state: dict | None) -> None:
+        how = state["how"] if state else ""
+        if how == "mutter":
+            mutter_restore(state["config"])
+        if d["kind"] == "backlight":
+            if how != "mutter":
+                top = int(open(os.path.join(d["path"], "max_brightness")).read())
+                raw = (state or {}).get("raw") or round(top * (self._last.get(self._key(d)) or 50) / 100)
+                self._backlight_raw(d, max(1, raw))
+        else:  # і після GNOME: монітор міг заснути й від команди DDC/CI
+            try:
+                run(["ddcutil", "--bus", d["bus"], "setvcp", "D6", "01", "--noverify"], timeout=10)
+            except ControlError:
+                if how != "mutter":
+                    raise
+        log(f"«{d['name']}» увімкнено")
+
+    def _ddc_power(self, d: dict) -> int | None:
+        """Режим живлення з монітора: 1 — увімкнений, 4/5 — вимкнений; None — не відповів."""
+        try:
+            out = run(["ddcutil", "--bus", d["bus"], "getvcp", "D6", "--brief"], timeout=8)
+        except ControlError:
+            return None
+        m = re.search(r"VCP\s+D6\s+SNC\s+x([0-9a-fA-F]+)", out)
+        return int(m.group(1), 16) if m else None
+
+
+# ---------------------------------------------------------------- дисплеї GNOME (Mutter)
+
+MUTTER = ["org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig"]
+INTERNAL = ("eDP", "LVDS", "DSI")
+
+
+def _v(value):
+    """Значення з variant у JSON від busctl."""
+    return value.get("data") if isinstance(value, dict) and "data" in value else value
+
+
+def _mutter_state() -> tuple[int, list, list, dict]:
+    try:
+        out = run(["busctl", "--user", "--json=short", "call", *MUTTER, "GetCurrentState"], timeout=10)
+        serial, monitors, logical, props = json.loads(out)["data"]
+    except (ValueError, KeyError, TypeError):
+        raise ControlError("GNOME повернув незрозумілий список дисплеїв") from None
+    except ControlError:
+        raise ControlError("налаштування дисплеїв доступні лише в GNOME") from None
+    return serial, monitors, logical, props
+
+
+def _mutter_config(monitors: list, logical: list) -> list[dict]:
+    """Поточне розташування у вигляді, який можна віддати назад в ApplyMonitorsConfig."""
+    modes = {}
+    for spec, mode_list, _props in monitors:
+        for mode in mode_list:
+            if _v(mode[6].get("is-current")):
+                modes[spec[0]] = mode[0]
+    config = []
+    for x, y, scale, transform, primary, specs, _props in logical:
+        mons = []
+        for spec in specs:
+            if spec[0] not in modes:
+                raise ControlError("не вдалося прочитати режим дисплея")
+            mons.append([spec[0], modes[spec[0]]])
+        config.append({"x": x, "y": y, "scale": scale, "transform": transform, "primary": bool(primary),
+                       "monitors": mons})
+    return config
+
+
+def _mutter_apply(serial: int, config: list[dict], props: dict) -> None:
+    args = ["busctl", "--user", "call", *MUTTER, "ApplyMonitorsConfig", "uua(iiduba(ssa{sv}))a{sv}",
+            str(serial), "1", str(len(config))]  # 1 — тимчасово: у monitors.xml не записуємо
+    for lm in config:
+        args += [str(lm["x"]), str(lm["y"]), repr(float(lm["scale"])), str(lm["transform"]),
+                 "true" if lm["primary"] else "false", str(len(lm["monitors"]))]
+        for connector, mode in lm["monitors"]:
+            args += [connector, mode, "0"]
+    if _v(props.get("supports-changing-layout-mode")) and "layout-mode" in props:
+        args += ["1", "layout-mode", "u", str(_v(props["layout-mode"]))]
+    else:
+        args += ["0"]
+    try:
+        run(args, timeout=15)
+    except ControlError as e:
+        raise ControlError(f"GNOME не змінив налаштування дисплеїв ({e})") from None
+
+
+def _mutter_connector(d: dict, monitors: list) -> str:
+    names = [spec[0] for spec, _modes, _props in monitors]
+    if d["kind"] == "backlight":
+        found = [n for n in names if n.startswith(INTERNAL)]
+    else:
+        conn = d.get("connector", "")
+        variants = {conn, conn.replace("HDMI-A-", "HDMI-"), conn.replace("HDMI-", "HDMI-A-")} - {""}
+        found = [n for n in names if n in variants]
+        if not found and d.get("model"):
+            found = [spec[0] for spec, _m, _p in monitors if spec[2] == d["model"]]
+    if len(found) != 1:
+        raise ControlError("GNOME не знайшов цей монітор серед дисплеїв")
+    return found[0]
+
+
+def mutter_disable(d: dict) -> list[dict]:
+    """Вимкнути вихід монітора, як у Параметрах → Дисплеї. Повертає попереднє розташування."""
+    serial, monitors, logical, props = _mutter_state()
+    connector = _mutter_connector(d, monitors)
+    before = _mutter_config(monitors, logical)
+    after = []
+    for lm in before:
+        mons = [m for m in lm["monitors"] if m[0] != connector]
+        if mons:
+            after.append(dict(lm, monitors=mons))
+    if not any(m[0] == connector for lm in before for m in lm["monitors"]):
+        raise ControlError("він уже вимкнений у GNOME")
+    if not after:
+        raise ControlError("це єдиний увімкнений монітор — для нього є кнопка «Вимкнути екран»")
+    if not any(lm["primary"] for lm in after):
+        after[0]["primary"] = True
+    dx, dy = min(lm["x"] for lm in after), min(lm["y"] for lm in after)
+    for lm in after:  # GNOME хоче, щоб розташування починалося з (0, 0)
+        lm["x"] -= dx
+        lm["y"] -= dy
+    _mutter_apply(serial, after, props)
+    return before
+
+
+def mutter_restore(before: list[dict]) -> None:
+    serial, monitors, _logical, props = _mutter_state()
+    present = {spec[0] for spec, _modes, _props in monitors}
+    config = []
+    for lm in before:
+        mons = [m for m in lm["monitors"] if m[0] in present]
+        if mons:
+            config.append(dict(lm, monitors=mons))
+    if config:
+        _mutter_apply(serial, config, props)
 
 
 # ---------------------------------------------------------------- усе разом

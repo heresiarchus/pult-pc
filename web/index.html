@@ -161,6 +161,16 @@
   .row2 .btn svg { width: 22px; height: 22px; }
   .timer-head { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 4px 10px; font-size: 14px; }
   .timer-head b { font-weight: 600; }
+  .pw-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .pw { flex-direction: row; justify-content: flex-start; gap: 10px; min-width: 0; min-height: 58px; padding: 8px 12px; text-align: left; }
+  .pw svg { width: 24px; height: 24px; flex: none; color: var(--accent); }
+  .pw-txt { display: flex; flex-direction: column; min-width: 0; }
+  .pw-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+             overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.2; }
+  .pw.is-off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--btn-hi); }
+  .pw.is-off svg { color: var(--muted); }
+  .pw.busy { opacity: .55; pointer-events: none; }
+  .mon.is-off .mon-val { color: var(--muted); font-weight: 600; }
   #timerInfo { color: var(--muted); }
   #timerInfo.on { color: var(--accent); }
   .btn.danger { width: 100%; margin-top: 12px; flex-direction: row; gap: 10px; min-height: 52px; color: #ffb3b3; }
@@ -405,14 +415,18 @@
   </div>
   <h2 class="gap"><svg class="ico" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>Екран і сон</h2>
   <div class="row2">
-    <button class="btn" data-act="screen_off" data-toast="Екран вимкнено">
+    <button class="btn" data-act="screen_off" data-toast="Екран вимкнено" id="screenOff">
       <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4M4 2.5l16 16"/></svg>
-      Вимкнути екран
+      <span>Вимкнути екран</span>
     </button>
-    <button class="btn" data-act="screen_on">
+    <button class="btn" data-act="screen_on" id="screenOn">
       <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-      Увімкнути
+      <span>Увімкнути</span>
     </button>
+  </div>
+  <div id="monPower" hidden>
+    <div class="timer-head"><b>Окремі монітори</b></div>
+    <div class="pw-grid" id="monPowerList"></div>
   </div>
   <div class="timer-head"><b>Таймер сну ПК</b><span id="timerInfo">вимкнено</span></div>
   <div class="chips" id="timer">
@@ -600,11 +614,11 @@ async function call(pc, path, body, ms = 7000) {
   return data;
 }
 
-async function api(path, body) {
+async function api(path, body, ms) {
   const pc = current();
   if (!pc) throw new ApiError('Спершу відскануй QR-код, який показує ПК', 'auth');
   try {
-    const data = await call(pc, path, body);
+    const data = await call(pc, path, body, ms);
     setStatus(pc, 'ok');
     return data;
   } catch (e) {
@@ -788,7 +802,11 @@ document.querySelectorAll('[data-act]').forEach((btn) => {
   const action = btn.dataset.act;
   const times = Number(btn.dataset.times) || 1;
   const send = () => api('/api/action', { action, times })
-    .then(() => { if (btn.dataset.toast) toast(btn.dataset.toast); })
+    .then(() => {
+      if (btn.dataset.toast) toast(btn.dataset.toast);
+      // «Увімкнути» вмикає й монітори, вимкнені окремо: за мить покажемо їхній новий стан
+      if (action === 'screen_on' && $('#monPowerList .is-off')) setTimeout(() => refresh(false), 3000);
+    })
     .catch(fail);
 
   if (btn.hasAttribute('data-hold')) {
@@ -824,9 +842,9 @@ function hint(text, isError) {
 }
 
 function makeSlider(m) {
-  const ok = m.brightness !== null && m.brightness !== undefined;
+  const ok = m.brightness !== null && m.brightness !== undefined && !m.off;
   const wrap = document.createElement('div');
-  wrap.className = 'mon';
+  wrap.className = 'mon' + (m.off ? ' is-off' : '');
   const head = document.createElement('div');
   head.className = 'mon-head';
   const name = document.createElement('span');
@@ -838,15 +856,15 @@ function makeSlider(m) {
   const input = document.createElement('input');
   input.type = 'range';
   input.min = 0; input.max = 100; input.step = 1;
-  input.value = ok ? m.brightness : 0;
+  input.value = ok || m.off ? m.brightness || 0 : 0;
   input.disabled = !ok;
   input.setAttribute('aria-label', 'Яскравість: ' + m.name);
   wrap.append(head, input);
-  if (!ok) wrap.append(hint('Монітор не відповідає. Увімкни DDC/CI в меню самого монітора.'));
+  if (!ok && !m.off) wrap.append(hint('Монітор не відповідає. Увімкни DDC/CI в меню самого монітора.'));
 
   const paint = () => {
     input.style.setProperty('--v', input.value + '%');
-    val.textContent = ok ? input.value + '%' : '—';
+    val.textContent = m.off ? 'вимкнено' : ok ? input.value + '%' : '—';
   };
   paint();
 
@@ -875,7 +893,7 @@ function renderMonitors(list, error) {
   const box = $('#monitors');
   box.textContent = '';
   sliders.length = 0;
-  const usable = list.filter((m) => m.brightness !== null && m.brightness !== undefined);
+  const usable = list.filter((m) => m.brightness !== null && m.brightness !== undefined && !m.off);
   if (usable.length > 1) {
     const avg = Math.round(usable.reduce((s, m) => s + m.brightness, 0) / usable.length);
     box.append(makeSlider({ index: null, name: 'Усі монітори', brightness: avg }));
@@ -884,6 +902,47 @@ function renderMonitors(list, error) {
   if (!list.length && !error) box.append(hint('Моніторів, яскравість яких можна змінити, не знайдено.'));
   if (error) box.append(hint(error, true));
   $('#presets').hidden = !usable.length;
+  renderPower(list.length > 1 ? list.filter((m) => m.power) : []);
+}
+
+// ---------- вимкнути окремий монітор (коли їх два й більше)
+const POWER_SVG = '<svg class="ico" viewBox="0 0 24 24"><path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>';
+
+function renderPower(list) {
+  $('#monPowerList').replaceChildren(...list.map(powerButton));
+  $('#monPower').hidden = !list.length;
+  $('#screenOff span').textContent = list.length ? 'Вимкнути всі' : 'Вимкнути екран';
+  $('#screenOn span').textContent = list.length ? 'Увімкнути всі' : 'Увімкнути';
+  $('#screenOff').dataset.toast = list.length ? 'Усі екрани вимкнено' : 'Екран вимкнено';
+}
+
+function powerButton(m) {
+  const b = document.createElement('button');
+  b.className = 'btn pw';
+  b.innerHTML = POWER_SVG + '<span class="pw-txt"><span class="pw-name"></span><small></small></span>';
+  b.querySelector('.pw-name').textContent = m.name;
+  const note = b.querySelector('small');
+  const paint = (off) => {
+    b.classList.toggle('is-off', off);
+    note.textContent = off ? 'вимкнено' : 'увімкнено';
+    b.setAttribute('aria-label', `${off ? 'Увімкнути' : 'Вимкнути'} «${m.name}»`);
+  };
+  paint(!!m.off);
+  b.addEventListener('click', () => {
+    const turnOn = b.classList.contains('is-off');
+    buzz(); flash(b);
+    b.classList.add('busy');
+    note.textContent = turnOn ? 'вмикаю…' : 'вимикаю…';
+    api('/api/monitor_power', { display: m.index, on: turnOn }, 20000)
+      .then(() => {
+        paint(!turnOn);
+        toast(`«${m.name}» ${turnOn ? 'увімкнено' : 'вимкнено'}`);
+        refresh(false);
+      })
+      .catch((e) => { paint(turnOn); fail(e); })
+      .finally(() => b.classList.remove('busy'));
+  });
+  return b;
 }
 
 $('#presets').addEventListener('click', (e) => {
@@ -1264,6 +1323,7 @@ async function refresh(allowSwitch) {
   if (!pc) {
     showBanner(APP ? '' : linkProblem || 'Відкрий пульт за посиланням із QR-коду, який показує ПК (на Windows: Пуск → «Пульт ПК»).');
     $('#monitors').replaceChildren();
+    renderPower([]);
     renderWarnings([]);
     renderLamps(null, 'nopc');
     return;
@@ -1301,6 +1361,7 @@ async function refresh(allowSwitch) {
     const st = status[pc.id];
     $('#monitors').replaceChildren(hint(st === 'other' ? `Зараз на цьому ПК увімкнено «${otherName[pc.id]}».`
       : st === 'off' ? 'ПК не відповідає.' : e.message, true));
+    renderPower([]);
     renderWarnings([]);
     setTimer(null);
     if (allowSwitch && st !== 'ok') await autoSwitch(pc);
@@ -1329,6 +1390,7 @@ function switchTo(id) {
   showBanner('');
   $('#merge').hidden = true;
   $('#monitors').replaceChildren(hint('Читаю монітори…'));
+  renderPower([]);
   renderLamps(null, 'wait');
   refresh(false);
 }
