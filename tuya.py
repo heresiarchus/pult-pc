@@ -16,6 +16,7 @@ import hmac
 import ipaddress
 import json
 import os
+import select
 import socket
 import struct
 import threading
@@ -395,6 +396,7 @@ class Device:
         self.device22 = len(dev_id) == 22
         self.dps_hint: list[str] = []  # які DPS просити в device22
         self.last_used = 0.0
+        self.pushed: dict = {}  # що пристрій повідомив сам, між нашими запитами
 
     @property
     def v(self) -> float:
@@ -559,20 +561,42 @@ class Device:
             body = {"gwId": self.id, "devId": self.id, "uid": self.id, "t": str(t)}
         return cmd, json.dumps(body, separators=(",", ":")).encode()
 
+    def _drain(self) -> None:
+        """Забрати те, що пристрій надіслав сам, поки з'єднання простоювало: повторний стан після
+        попередньої команди, зміни з вимикача, застосунку чи власного таймера. Інакше таке старе
+        повідомлення прочиталося б як відповідь на новий запит (і стан лампи «відкотився» б назад)."""
+        assert self.sock is not None
+        for _ in range(50):
+            ready, _, _ = select.select([self.sock], [], [], 0)
+            if not ready:
+                return
+            data = self._decode(self._recv(time.monotonic() + 1.0))
+            got = data.get("dps") if data else None
+            if isinstance(got, dict):
+                self.pushed.update({str(k): v for k, v in got.items()})
+
+    def take_pushed(self) -> dict:
+        """Що пристрій повідомив сам (старіше за відповідь на останній запит)."""
+        out, self.pushed = self.pushed, {}
+        return out
+
     def _exchange(self, cmd: int, dps: dict | None) -> dict:
         """Надіслати команду й дочекатися стану. Повертає DPS, які повідомив пристрій."""
         if self.sock is None:
             self._connect()
+        else:
+            self._drain()
         wire_cmd, payload = self._payload(cmd, dps)
         self._send(wire_cmd, payload)
         deadline = time.monotonic() + self.timeout
         result: dict = {}
+        early: dict = {}  # стан, що суперечить щойно надісланій команді: лампа надіслала його раніше
         acked = False
         while True:
             try:
                 msg = self._recv(deadline)
             except socket.timeout:
-                if acked or result:
+                if acked or result or early:
                     return result  # команду прийнято, просто стан не надіслали
                 raise
             data = self._decode(msg)
@@ -588,7 +612,13 @@ class Device:
                 continue
             got = data.get("dps")
             if isinstance(got, dict):
-                result.update({str(k): v for k, v in got.items()})
+                got = {str(k): v for k, v in got.items()}
+                if (cmd == CONTROL and dps and msg.cmd == STATUS
+                        and any(k in got and got[k] != v for k, v in dps.items())):
+                    early.update(got)
+                    self.pushed.update(got)
+                    continue
+                result.update(got)
             if cmd == DP_QUERY and isinstance(got, dict):
                 return result
             if cmd == CONTROL and msg.cmd == STATUS and isinstance(got, dict):

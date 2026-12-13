@@ -184,6 +184,11 @@ class Lamp:
             return EXTRA_DP[name]  # лампа підключена до 2.6: опису цих DPS ще не зберігали
         return None
 
+    def full_state(self, got: dict) -> bool:
+        """Чи це весь стан лампи (відповідь на запит стану), а не окреме повідомлення про зміну."""
+        need = [self.dp(n) for n in ("switch", "mode")]
+        return bool(got) and all(k in got for k in need if k)
+
     def supports(self, name: str) -> bool:
         """Чи є в лампи сцени (scene) чи власний таймер (countdown): вона сама повідомляє такий DPS."""
         key = self.dp(name)
@@ -646,9 +651,9 @@ class LampService:
                         lamp.read_at = 0.0
                 else:
                     lamp.online, lamp.error = True, None
-                    if fresh:
+                    if fresh and lamp.full_state(got):
                         lamp.dps = got
-                    else:
+                    else:  # окреме повідомлення лампи (не весь стан) лише доповнює відоме
                         lamp.dps.update(send)
                         lamp.dps.update(got)
                     lamp.read_at = time.monotonic()
@@ -660,10 +665,13 @@ class LampService:
         try:
             if send:
                 got = dev.set(send)
+                early = dev.take_pushed()  # старіше за нашу команду: те, що ми надіслали, важливіше
                 if read and not lamp.read_at:
                     return dev.status(), True
-                return got, False
-            return dev.status(), True
+                return {**{k: v for k, v in early.items() if k not in send}, **got}, False
+            got = dev.status()
+            dev.take_pushed()  # старіше за повний стан
+            return got, True
         except tuya.TuyaKeyError as e:
             raise tuya.TuyaKeyError("Ключ лампи не підходить: її, мабуть, підключали заново. "
                                     "Підключи лампу в пульті ще раз.") from e

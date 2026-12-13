@@ -1031,6 +1031,7 @@ const TIMER_CHIPS = [[15, '15 хв'], [30, '30 хв'], [60, '1 год'], [90, '1
 let lamps = null;          // стан ламп поточного ПК (null — пульт на ПК старий, ламп не вміє)
 const lampViews = {};      // id → { el, update }
 const lampQueue = {};      // id → { busy, patch }: що ще надіслати (останнє бажання перемагає)
+const lampTouched = {};    // id → коли востаннє чіпали лампу на цьому телефоні (мс)
 let lampTimer;
 
 function lampGlow(l) {
@@ -1080,6 +1081,7 @@ function sceneBg(sc) {
 }
 
 function lampSend(id, patch) {
+  lampTouched[id] = Date.now();
   const q = lampQueue[id] || (lampQueue[id] = { busy: false, patch: null });
   const prev = q.patch || {};
   if ('temp' in patch || 'mode' in patch) { delete prev.hue; delete prev.sat; }
@@ -1364,9 +1366,11 @@ function makeLamp(l) {
     power.classList.toggle('on', !!l.on && l.online !== false);
     power.style.setProperty('--glow', lampGlow(l));
     power.setAttribute('aria-label', l.on ? 'Вимкнути лампу' : 'Увімкнути лампу');
-    if (l.mode !== lastMode) {  // лампа перейшла в інший режим — показуємо його
-      lastMode = l.mode;
-      panel = l.mode === 'scene' ? 'scene' : l.mode === 'colour' ? 'colour' : 'white';
+    if (l.mode !== lastMode) {  // лампу перемкнули деінде (вимикачем, у застосунку LEDVANCE) — показуємо її режим,
+      lastMode = l.mode;        // але не перемикаємо підвкладку з-під пальця, поки тут щось вибирають
+      if (panel === null || Date.now() - (lampTouched[l.id] || 0) > 15000) {
+        panel = l.mode === 'scene' ? 'scene' : l.mode === 'colour' ? 'colour' : 'white';
+      }
     }
     let p = panel;
     if (p === 'white' && !l.has_temp) p = l.has_colour ? 'colour' : 'white';
@@ -1417,8 +1421,10 @@ function lampState(l, optimistic) {
   renderLampGlow();
 }
 
-// why — чому ламп немає (list === null): nopc | wait | off | old
-function renderLamps(list, why) {
+// why — чому ламп немає (list === null): nopc | wait | off | old;
+// since — коли пішов запит: стан, прочитаний до натискання на телефоні, його не перекриває
+function renderLamps(list, why, since) {
+  const old = Object.fromEntries((lamps || []).map((l) => [l.id, l]));
   lamps = Array.isArray(list) ? list : null;
   const pc = current();
   const box = $('#lamps');
@@ -1444,7 +1450,13 @@ function renderLamps(list, why) {
     lamps.forEach((l) => { lampViews[l.id] = makeLamp(l); box.append(lampViews[l.id].el); });
     box.dataset.ids = ids;
   } else {
-    lamps.forEach((l) => { if (!(lampQueue[l.id] && lampQueue[l.id].busy)) lampViews[l.id].update(l); });
+    lamps.forEach((l, i) => {
+      if ((lampQueue[l.id] && lampQueue[l.id].busy) || (since && (lampTouched[l.id] || 0) > since)) {
+        if (old[l.id]) lamps[i] = old[l.id];  // лишаємо новіший стан, який уже показано
+        return;
+      }
+      lampViews[l.id].update(l);
+    });
   }
   renderLampGlow();
   clearTimeout(lampTimer);
@@ -1455,9 +1467,10 @@ function renderLamps(list, why) {
 async function loadLamps() {
   const pc = current();
   if (!pc || !lamps || !lamps.length || document.hidden) return;
+  const since = Date.now();
   try {
     const d = await call(pc, '/api/lamp', undefined, 8000);
-    if (current() === pc && !Object.values(lampQueue).some((q) => q.busy || q.patch)) renderLamps(d.lamps);
+    if (current() === pc && !Object.values(lampQueue).some((q) => q.busy || q.patch)) renderLamps(d.lamps, undefined, since);
   } catch (e) { /* стан ПК покаже refresh() */ }
 }
 
@@ -1611,6 +1624,7 @@ async function refresh(allowSwitch) {
     return;
   }
   try {
+    const asked = Date.now();
     const s = await api('/api/state');
     if (seq !== refreshSeq) return;
     upsert({ ...pc, name: s.name, os: s.os });
@@ -1626,7 +1640,7 @@ async function refresh(allowSwitch) {
       renderMonitors(s.monitors || [], s.brightness_error);
     }
     setTimer(s.sleep_in);
-    renderLamps(s.lamps, 'old');
+    renderLamps(s.lamps, 'old', asked);
     lastState = s;
     renderUpdate();
     renderHeader();
