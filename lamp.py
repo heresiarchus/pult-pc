@@ -11,8 +11,10 @@ import json
 import re
 import threading
 import time
+from datetime import datetime, timedelta
 
 import tuya
+from controls import log
 
 DEFAULT_DP = {"switch": "20", "mode": "21", "bright": "22", "temp": "23", "colour": "24"}
 LEGACY_DP = {"switch": "1", "mode": "2", "bright": "3", "temp": "4", "colour": "5"}
@@ -22,7 +24,17 @@ CODES = {
     "bright": ("bright_value_v2", "bright_value"),
     "temp": ("temp_value_v2", "temp_value"),
     "colour": ("colour_data_v2", "colour_data"),
+    "scene": ("scene_data_v2", "scene_data"),
+    "countdown": ("countdown_1", "countdown"),
 }
+# Стандартні номери у v2-лампах Tuya (так і в LEDVANCE SMART+ WiFi): сцена й таймер вимкнення.
+# Для ламп, підключених до версії 2.6, — якщо лампа сама повідомляє такі DPS.
+EXTRA_DP = {"scene": "25", "countdown": "26"}
+SCENE_MODES = {"static": 0, "jump": 1, "gradient": 2}
+TICK = 5.0             # с: як часто перевіряти таймери, плавне згасання й графік
+SCHEDULE_LATE = 180.0  # с: пункт графіка, який ПК проспав довше, не наздоганяємо
+FADE_MINUTES = 15      # графік «плавно вимкнути»: стільки триває згасання
+ACTION_NAMES = {"on": "увімкнути", "off": "вимкнути", "fade": "плавно вимкнути"}
 IDLE_CLOSE = 12.0      # с: звільняємо з'єднання з лампою (до неї ходить і застосунок LEDVANCE)
 FRESH = 4.0            # с: стан свіжий, перепитувати лампу не треба
 WAIT = 5.0             # с: скільки телефон чекає на відповідь лампи
@@ -58,7 +70,7 @@ def profile_from_schema(schema: list) -> dict:
                 continue
             dp[name] = str(item["id"])
             prop = _prop(item)
-            if name in ("bright", "temp") and "max" in prop:
+            if name in ("bright", "temp", "countdown") and "max" in prop:
                 try:
                     ranges[name] = [int(prop.get("min", 0)), int(prop["max"])]
                 except (TypeError, ValueError):
@@ -73,7 +85,7 @@ def profile_from_schema(schema: list) -> dict:
             if code.startswith("switch"):
                 dp["switch"] = str(item["id"])
                 break
-    return {"dp": dp, "range": ranges, "colour_v2": v2, "modes": modes}
+    return {"dp": dp, "range": ranges, "colour_v2": v2, "modes": modes, "dp_full": True}
 
 
 def profile_from_dps(dps: dict) -> dict:
@@ -87,6 +99,57 @@ def profile_from_dps(dps: dict) -> dict:
 
 def clamp(v, lo, hi):
     return max(lo, min(hi, v))
+
+
+# --- сцени: номер (1 байт) і до 8 кроків по 13 байтів:
+#     швидкість, час переходу, режим (0 — статично, 1 — стрибком, 2 — плавно), H, S, V, яскравість і тон білого
+def scene_parse(raw) -> dict | None:
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip().lower()
+    if len(raw) < 28 or (len(raw) - 2) % 26 or not re.fullmatch(r"[0-9a-f]+", raw):
+        return None
+    units = []
+    for i in range(2, len(raw), 26):
+        u = raw[i:i + 26]
+        units.append({"speed": int(u[0:2], 16), "time": int(u[2:4], 16), "mode": int(u[4:6], 16),
+                      "h": int(u[6:10], 16), "s": int(u[10:14], 16), "v": int(u[14:18], 16),
+                      "b": int(u[18:22], 16), "t": int(u[22:26], 16)})
+    return {"num": int(raw[:2], 16), "units": units}
+
+
+def scene_make(num: int, units: list[dict]) -> str:
+    return f"{num:02x}" + "".join(
+        f"{u['speed']:02x}{u['time']:02x}{u['mode']:02x}{u['h']:04x}{u['s']:04x}{u['v']:04x}{u['b']:04x}{u['t']:04x}"
+        for u in units)
+
+
+def scene_units(spec: dict, bright: int) -> tuple[int, list[dict]]:
+    """Сцена з телефона: {num, mode: jump|gradient, speed 1–100, colors: [[h, s, v], …]} → номер і кроки."""
+    try:
+        num = clamp(int(spec.get("num", 1)), 0, 7)
+        mode = SCENE_MODES.get(str(spec.get("mode")), 2)
+        speed = clamp(int(spec.get("speed", 70)), 1, 100)
+        colors = [(int(h), int(s), int(v)) for h, s, v in list(spec.get("colors") or [])[:8]]
+    except (TypeError, ValueError, AttributeError):
+        raise LampError("Некоректна сцена") from None
+    if not colors:
+        raise LampError("Некоректна сцена")
+    units = [{"speed": speed, "time": speed, "mode": mode, "h": clamp(h, 0, 360), "s": clamp(s, 0, 100) * 10,
+              "v": clamp(round(clamp(v, 1, 100) * bright / 10), 10, 1000), "b": 0, "t": 0}
+             for h, s, v in colors]
+    return num, units
+
+
+def scene_bright(units: list[dict]) -> int:
+    return clamp(round(max(u["v"] or u["b"] for u in units) / 10), 1, 100)
+
+
+def scene_rescale(units: list[dict], bright: int) -> list[dict]:
+    top = max(u["v"] or u["b"] for u in units) or 1000
+    k = bright * 10 / top
+    return [dict(u, v=clamp(round(u["v"] * k), 10, 1000) if u["v"] else 0,
+                 b=clamp(round(u["b"] * k), 10, 1000) if u["b"] else 0) for u in units]
 
 
 class Lamp:
@@ -106,6 +169,7 @@ class Lamp:
         self.located_at = 0.0
         self.lost = False           # лампа не відповіла: пошукати її в мережі (могла змінитися адреса)
         self.thread: threading.Thread | None = None
+        self.task: dict | None = None  # таймер вимкнення або плавне згасання
 
     # --- властивості з налаштувань
     @property
@@ -113,7 +177,20 @@ class Lamp:
         return self.cfg["id"]
 
     def dp(self, name: str) -> str | None:
-        return (self.cfg.get("dp") or {}).get(name)
+        dps = self.cfg.get("dp") or {}
+        if name in dps:
+            return dps[name]
+        if name in EXTRA_DP and dps.get("switch") == "20" and not self.cfg.get("dp_full"):
+            return EXTRA_DP[name]  # лампа підключена до 2.6: опису цих DPS ще не зберігали
+        return None
+
+    def supports(self, name: str) -> bool:
+        """Чи є в лампи сцени (scene) чи власний таймер (countdown): вона сама повідомляє такий DPS."""
+        key = self.dp(name)
+        if not key or key not in self.dps:
+            return False
+        modes = self.cfg.get("modes") or []
+        return name != "scene" or not modes or "scene" in modes
 
     def rng(self, name: str) -> tuple[int, int]:
         r = (self.cfg.get("range") or {}).get(name)
@@ -163,6 +240,9 @@ class Lamp:
             "has_colour": has_colour, "has_temp": has_temp,
             "brightness": None, "temp": None, "hue": None, "sat": None,
             "fresh": bool(self.read_at), "ip": self.cfg.get("ip"),
+            "has_scene": self.supports("scene"), "scene": None,
+            "has_timer": True, "timer_left": None, "fading": False, "timer_native": self.supports("countdown"),
+            "schedule": list(self.cfg.get("schedule") or []),
         }
         lo, hi = self.rng("bright")
         bright = d.get(self.dp("bright") or "")
@@ -172,6 +252,21 @@ class Lamp:
             out["hue"], out["sat"] = colour[0], round(colour[1] / 10)
             out["colour_brightness"] = clamp(round(colour[2] / 10), 1, 100)
         out["brightness"] = out.get("colour_brightness") if out["mode"] == "colour" else out.get("white_brightness")
+        if out["mode"] == "scene":
+            parsed = scene_parse(d.get(self.dp("scene") or ""))
+            if parsed:
+                u = parsed["units"]
+                out["scene"] = {"num": parsed["num"], "mode": u[0]["mode"], "speed": u[0]["speed"],
+                                "colors": [[x["h"], round(x["s"] / 10), round(x["v"] / 10)] for x in u]}
+                out["brightness"] = scene_bright(u)
+        task = self.task
+        if task:
+            out["timer_left"] = max(0, round(task["end"] - time.time()))
+            out["fading"] = task["kind"] == "fade"
+        elif self.supports("countdown"):  # таймер, поставлений у лампі (наприклад, у застосунку LEDVANCE)
+            left = d.get(self.dp("countdown") or "")
+            if isinstance(left, int) and left > 0 and out["on"]:
+                out["timer_left"] = max(0, left - round(time.monotonic() - self.read_at))
         temp = d.get(self.dp("temp") or "")
         if isinstance(temp, int):
             tlo, thi = self.rng("temp")
@@ -185,8 +280,28 @@ class Lamp:
         cur.update(self.pending)
         out: dict = {}
         sw, md, br, tp, cl = (self.dp(n) for n in ("switch", "mode", "bright", "temp", "colour"))
+        sc = self.dp("scene") if self.supports("scene") else None
         mode = cur.get(md or "", "white")
+        if isinstance(req.get("scene"), dict) and sc and md:
+            # нова сцена світить так само яскраво, як лампа зараз (уночі не спалахне на всю)
+            bright = req.get("brightness") or (cur.get(sw) is not False and self.view(cur)["brightness"]) or 100
+            num, units = scene_units(req["scene"], clamp(round(float(bright)), 1, 100))
+            out[md] = "scene"
+            out[sc] = scene_make(num, units)
+            if sw:
+                out[sw] = True
+            return {k: v for k, v in out.items() if cur.get(k) != v or k in self.pending}
         want_mode = req.get("mode") if req.get("mode") in ("white", "colour") else None
+        if mode == "scene" and not want_mode and not any(k in req for k in ("temp", "hue", "sat")):
+            parsed = scene_parse(cur.get(sc or ""))
+            if "brightness" in req and parsed:  # яскравість сцени: ті самі кольори, інша сила
+                units = scene_rescale(parsed["units"], clamp(round(float(req["brightness"])), 1, 100))
+                out[sc] = scene_make(parsed["num"], units)
+            if sw and "on" in req:
+                out[sw] = bool(req["on"])
+            elif sw and out:
+                out[sw] = True
+            return {k: v for k, v in out.items() if cur.get(k) != v or k in self.pending}
         if "temp" in req and tp:
             want_mode = "white"
             lo, hi = self.rng("temp")
@@ -229,6 +344,9 @@ class LampService:
         for cfg in lamps or []:
             if isinstance(cfg, dict) and valid_cfg(cfg):
                 self.lamps[cfg["id"]] = Lamp(cfg)
+        self.tick_cv = threading.Condition()
+        self.last_tick = time.time()
+        threading.Thread(target=self._ticker, daemon=True, name="lamp-ticker").start()
 
     # --- налаштування
     def configs(self) -> list[dict]:
@@ -264,12 +382,16 @@ class LampService:
                 views.append(lamp.view())
         return views
 
-    def control(self, lamp_id: str, req: dict) -> dict:
+    def control(self, lamp_id: str, req: dict, internal: bool = False) -> dict:
+        """Запит телефона (або таймера чи графіка, internal) до лампи. Крім світла: timer — вимкнути через
+        стільки хвилин (0 — скасувати), fade — згасати поступово до вимкнення; scene — сцена."""
         lamp = self.lamps.get(lamp_id)
         if lamp is None:
             raise LampError("Такої лампи вже немає в налаштуваннях")
         with lamp.cond:
+            extra = self._plan(lamp, req, internal)
             change = lamp.changes(req)
+            change.update(extra)
             if not change:
                 return lamp.view()
             lamp.pending.update(change)
@@ -283,6 +405,166 @@ class LampService:
             if lamp.failed_at >= n:
                 raise LampError(lamp.error or "Лампа не відповідає")
             return lamp.view()
+
+    # --- таймер вимкнення і плавне згасання
+    def _plan(self, lamp: Lamp, req: dict, internal: bool) -> dict:
+        """Оновити таймер лампи за запитом; що ще надіслати лампі (її власний таймер)."""
+        cd = lamp.dp("countdown") if lamp.supports("countdown") else None
+        out: dict = {}
+        cur = dict(lamp.dps)
+        cur.update(lamp.pending)
+        task = lamp.task
+        touched = any(k in req for k in ("brightness", "temp", "hue", "sat", "mode", "scene", "on"))
+        if task and task["kind"] == "fade" and touched and not internal and "timer" not in req:
+            lamp.task = None  # рухаєш лампу сам — плавне згасання зупиняється
+            if cd:
+                out[cd] = 0
+        if "on" in req and not req["on"]:
+            lamp.task = None
+            if cd and cur.get(cd):  # інакше таймер лампи, дорахувавши, увімкнув би її знову
+                out[cd] = 0
+        if "timer" in req:
+            try:
+                minutes = clamp(int(req["timer"]), 0, 24 * 60)
+            except (TypeError, ValueError):
+                raise LampError("Некоректний час") from None
+            lamp.task = None
+            if minutes:
+                if cur.get(lamp.dp("switch") or "") is False:
+                    raise LampError("Лампа вимкнена — спершу увімкни її")
+                now, seconds = time.time(), minutes * 60
+                top = lamp.rng("countdown")[1] if (lamp.cfg.get("range") or {}).get("countdown") else 86400
+                if req.get("fade"):
+                    v = lamp.view()
+                    scene = v["mode"] == "scene"
+                    lamp.task = {"kind": "fade", "start": now, "end": now + seconds, "native": bool(cd),
+                                 "b0": v["brightness"] or 100, "t0": v["temp"] if v["mode"] == "white" else None,
+                                 "scene": scene, "step_at": now + (60 if scene else 10), "last": None}
+                    if cd:  # запас: якщо ПК засне посеред згасання, лампа вимкнеться сама
+                        out[cd] = min(seconds + 60, top)
+                else:
+                    lamp.task = {"kind": "timer", "end": now + seconds, "native": bool(cd)}
+                    if cd:
+                        out[cd] = min(seconds, top)
+                log(f"Лампа «{lamp.cfg.get('name')}»: {'плавно згасне' if req.get('fade') else 'вимкнеться'}"
+                    f" за {minutes} хв" + ("" if cd else " (відлік веде ПК)"))
+            elif cd and cur.get(cd):
+                out[cd] = 0
+            with self.tick_cv:
+                self.tick_cv.notify_all()
+        return out
+
+    def _ticker(self) -> None:
+        while True:
+            with self.tick_cv:
+                self.tick_cv.wait(TICK)
+            now = time.time()
+            for lamp in list(self.lamps.values()):
+                try:
+                    self._tick_task(lamp, now)
+                except (LampError, tuya.TuyaError, OSError) as e:
+                    log(f"Лампа «{lamp.cfg.get('name')}»:", e)
+            try:
+                self._tick_schedule(self.last_tick, now)
+            except Exception as e:  # noqa: BLE001
+                log("Графік лампи:", e)
+            self.last_tick = now
+
+    def _tick_task(self, lamp: Lamp, now: float) -> None:
+        task = lamp.task
+        if not task:
+            return
+        if task["kind"] == "timer":
+            if now < task["end"] + (10 if task["native"] else 0):
+                return
+            with lamp.cond:
+                if lamp.task is not task:
+                    return
+                lamp.task = None
+            if task["native"]:  # вимикає сама лампа; перевіряємо, що так і сталося
+                self.states(wait=WAIT)
+                with lamp.cond:
+                    still_on = lamp.view()["on"]
+                if not still_on:
+                    return
+                log(f"Лампа «{lamp.cfg.get('name')}» сама не вимкнулась за таймером — вимикаю")
+            self.control(lamp.id, {"on": False}, internal=True)
+            log(f"Лампа «{lamp.cfg.get('name')}» вимкнена за таймером")
+            return
+        if now >= task["end"]:
+            self.control(lamp.id, {"on": False}, internal=True)
+            log(f"Лампа «{lamp.cfg.get('name')}» плавно згасла й вимкнулась")
+            return
+        if now < task["step_at"]:
+            return
+        self.states(wait=WAIT)  # хтось міг вимкнути лампу вимикачем чи в застосунку LEDVANCE
+        with lamp.cond:
+            if lamp.task is not task:
+                return
+            if lamp.view()["on"] is False:
+                lamp.task = None
+                return
+        left = (task["end"] - now) / (task["end"] - task["start"])
+        req = {"brightness": max(1, round(task["b0"] * left))}
+        if task["t0"] is not None:
+            req["temp"] = round(task["t0"] * left)  # світло ще й теплішає
+        task["step_at"] = now + (60 if task["scene"] else 10)  # сцену частіше не чіпаємо: її анімація почнеться знову
+        if req != task["last"]:
+            task["last"] = req
+            self.control(lamp.id, req, internal=True)
+
+    # --- графік: увімкнути чи вимкнути в заданий час (працює, поки ПК не спить)
+    def _tick_schedule(self, last: float, now: float) -> None:
+        last = max(last, now - SCHEDULE_LATE)
+        today = datetime.fromtimestamp(now).date()
+        for lamp in list(self.lamps.values()):
+            for item in lamp.cfg.get("schedule") or []:
+                if not item.get("enabled", True):
+                    continue
+                hh, mm = (int(x) for x in item["time"].split(":"))
+                for day in (today - timedelta(days=1), today):
+                    at = datetime(day.year, day.month, day.day, hh, mm)
+                    if at.weekday() in item["days"] and last < at.timestamp() <= now:
+                        self._run_item(lamp, item)
+
+    def _run_item(self, lamp: Lamp, item: dict) -> None:
+        name = lamp.cfg.get("name")
+        action = item["action"]
+        try:
+            if action == "on":
+                self.control(lamp.id, {"on": True}, internal=True)
+            elif action == "off":
+                self.control(lamp.id, {"on": False}, internal=True)
+            else:
+                self.states(wait=WAIT)
+                if not lamp.view()["on"]:
+                    log(f"Графік: лампа «{name}» уже вимкнена")
+                    return
+                self.control(lamp.id, {"timer": FADE_MINUTES, "fade": True}, internal=True)
+            log(f"Графік {item['time']}: лампа «{name}» — {ACTION_NAMES[action]}")
+        except (LampError, tuya.TuyaError, OSError) as e:
+            log(f"Графік {item['time']}: лампа «{name}» не відповіла:", e)
+
+    def set_schedule(self, lamp_id: str, items) -> None:
+        lamp = self.lamps.get(lamp_id)
+        if lamp is None:
+            raise LampError("Такої лампи вже немає в налаштуваннях")
+        if not isinstance(items, list) or len(items) > 20:
+            raise LampError("Некоректний графік")
+        clean = []
+        for it in items:
+            try:
+                t = str(it["time"])
+                days = sorted({int(d) for d in it["days"] if 0 <= int(d) <= 6})
+            except (KeyError, TypeError, ValueError):
+                raise LampError("Некоректний пункт графіка") from None
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) or not days or it.get("action") not in ACTION_NAMES:
+                raise LampError("Некоректний пункт графіка")
+            clean.append({"time": t, "days": days, "action": it["action"], "enabled": bool(it.get("enabled", True))})
+        clean.sort(key=lambda x: x["time"])
+        with self.lock:
+            lamp.cfg["schedule"] = clean
+            self.save()
 
     # --- робота з лампою (окремий потік на кожну)
     def _ensure_worker(self, lamp: Lamp) -> None:
@@ -298,7 +580,8 @@ class LampService:
             if not cfg.get("ip"):
                 self._locate(lamp)
             lamp.dev = tuya.Device(cfg["id"], cfg["key"], cfg["ip"], cfg.get("version") or "3.3", timeout=3.0)
-            lamp.dev.dps_hint = [v for v in (cfg.get("dp") or DEFAULT_DP).values()]
+            extra = [lamp.dp(n) for n in EXTRA_DP]
+            lamp.dev.dps_hint = sorted({*(cfg.get("dp") or DEFAULT_DP).values(), *(d for d in extra if d)}, key=int)
         return lamp.dev
 
     def _locate(self, lamp: Lamp) -> None:
@@ -452,6 +735,9 @@ class LampService:
         action = data.get("action")
         if action == "remove":
             self.remove(str(data.get("id") or ""))
+            return {"lamps": self.states()}
+        if action == "schedule":
+            self.set_schedule(str(data.get("id") or ""), data.get("schedule"))
             return {"lamps": self.states()}
         if action == "rename":
             lamp = self.lamps.get(str(data.get("id") or ""))

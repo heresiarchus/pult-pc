@@ -240,6 +240,51 @@
     box-shadow: inset 0 0 0 2px rgba(0,0,0,.25); transition: transform .08s; }
   .swatches button:active { transform: scale(.88); }
   .lamp-note { margin: 4px 2px; }
+  .lamp-modes { display: flex; margin: -2px 0 4px; }
+  .lamp-modes button { flex: 1; padding: 10px 6px; }
+  .lamp-sub { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 18px 4px 10px;
+    font-size: 14px; color: var(--muted); }
+  .lamp-sub b { color: var(--text); font-weight: 600; }
+  .lamp-sub span { text-align: right; }
+  .scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .scene { position: relative; border: 0; border-radius: 16px; min-height: 62px; padding: 10px 12px; cursor: pointer;
+    color: #fff; font: inherit; font-size: 15px; font-weight: 700; text-align: left; display: flex; align-items: flex-end;
+    background: var(--sc); text-shadow: 0 1px 3px rgba(0,0,0,.55); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+    transition: transform .08s ease; overflow: hidden; }
+  .scene::before { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,.35)); }
+  .scene span { position: relative; }
+  .scene:active { transform: scale(.95); }
+  .scene.cur { box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--text); }
+  .scene.cur::after { content: '✓'; position: absolute; top: 8px; right: 11px; font-size: 16px; }
+  .lamp .chip.cur { background: var(--accent); color: var(--on-accent); }
+  .lamp .chip.x { flex: 0 0 52px; }
+  .sched-row .icon-btn { font-size: 16px; }
+  .lamp .chip.toggle { flex: 1 1 100%; justify-content: flex-start; flex-direction: row; gap: 10px; padding: 4px 14px; }
+  .lamp .chip.toggle::before { content: ''; width: 34px; height: 20px; border-radius: 10px; background: var(--btn-hi); flex: none;
+    box-shadow: inset 0 0 0 2px var(--btn-hi); transition: background .15s; }
+  .lamp .chip.toggle.on::before { background: radial-gradient(circle at 24px 10px, #fff 6px, transparent 7px), var(--accent);
+    box-shadow: none; }
+  .lamp .chip.toggle:not(.on)::before { background: radial-gradient(circle at 10px 10px, var(--muted) 6px, transparent 7px), var(--btn-hi); }
+  .lamp .sched-row .chip.toggle { flex: none; min-height: 40px; padding: 0 6px; gap: 0; background: transparent; }
+  .lamp .tm-chips .chip:not(.toggle) { flex: 1 1 0; min-width: 0; padding: 4px 2px; }
+  .lamp .tm-chips .chip.x { flex: 0 0 48px; }
+  .lamp-sched { margin-top: 16px; border-top: 1px solid #252a35; padding-top: 6px; }
+  .lamp-sched > summary { cursor: pointer; padding: 10px 4px; font-size: 14.5px; font-weight: 600; list-style: none;
+    display: flex; justify-content: space-between; }
+  .lamp-sched > summary::-webkit-details-marker { display: none; }
+  .lamp-sched > summary small { color: var(--muted); font-weight: 500; }
+  .sched-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid #222632; }
+  .sched-row b { font-size: 18px; font-variant-numeric: tabular-nums; min-width: 54px; }
+  .sched-row span { flex: 1; min-width: 0; color: var(--muted); font-size: 13.5px; }
+  .sched-row.off b, .sched-row.off span { opacity: .45; }
+  .sched-add { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+  .sched-add input[type=time] { min-height: 48px; background: var(--btn); border: 0; border-radius: 14px; color: var(--text);
+    padding: 0 14px; font: inherit; font-size: 20px; font-weight: 700; color-scheme: dark; }
+  .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .days button { min-height: 40px; border: 0; border-radius: 12px; background: var(--btn); color: var(--muted); font: inherit;
+    font-size: 13.5px; font-weight: 600; cursor: pointer; padding: 0; }
+  .days button.on { background: var(--btn-hi); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .sched-add .seg button { flex: 1; padding: 9px 4px; font-size: 13.5px; }
   .lamp-setup { margin-top: 18px; }
   .lamp-setup.first { margin-top: 0; }
   .lamp-setup.first > summary { display: none; }
@@ -958,12 +1003,41 @@ const BULB_SVG = '<svg class="ico" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M
 const WHITE_PRESETS = [['Нічник', 0, 5], ['Тепле', 0, 80], ['Денне', 55, 100], ['Холодне', 100, 100]];
 const SWATCHES = [['Червоний', 0], ['Помаранчевий', 25], ['Жовтий', 52], ['Зелений', 120], ['Бірюзовий', 175],
   ['Синій', 228], ['Фіолетовий', 275], ['Рожевий', 320]];
+// Сцени. Спокійні — звичайне біле чи колір, працюють з будь-якою лампою.
+// Живі — кольори переливає сама лампа (якщо вміє сцени), тож вони йдуть, навіть коли ПК спить.
+const CALM_SCENES = [
+  { name: 'Свічка', temp: 0, brightness: 12 },
+  { name: 'Читання', temp: 55, brightness: 90 },
+  { name: 'Кіно', hue: 232, sat: 85, brightness: 10 },
+  { name: 'Захід сонця', hue: 18, sat: 90, brightness: 55 },
+  { name: 'Ліс', hue: 130, sat: 65, brightness: 45 },
+  { name: 'Лаванда', hue: 268, sat: 45, brightness: 50 },
+];
+const LIVE_SCENES = [
+  { num: 1, name: 'Вогнище', mode: 'gradient', speed: 80, colors: [[12, 100, 100], [28, 100, 75], [5, 100, 90], [22, 95, 60]] },
+  { num: 2, name: 'Океан', mode: 'gradient', speed: 35, colors: [[195, 90, 100], [215, 100, 70], [180, 80, 90], [228, 90, 60]] },
+  { num: 3, name: 'Північне сяйво', mode: 'gradient', speed: 45, colors: [[140, 90, 100], [170, 90, 80], [265, 80, 90], [300, 70, 70]] },
+  { num: 4, name: 'Веселка', mode: 'gradient', speed: 60,
+    colors: [[0, 100, 100], [60, 100, 100], [120, 100, 100], [180, 100, 100], [240, 100, 100], [300, 100, 100]] },
+  { num: 5, name: 'Вечірка', mode: 'jump', speed: 85,
+    colors: [[0, 100, 100], [120, 100, 100], [240, 100, 100], [55, 100, 100], [300, 100, 100], [180, 100, 100]] },
+  { num: 6, name: 'Дихання', mode: 'gradient', speed: 30, colors: [[30, 70, 100], [30, 70, 15]] },
+  { num: 7, name: 'Світанок', mode: 'gradient', speed: 25, colors: [[8, 100, 35], [25, 95, 75], [40, 60, 100]] },
+];
+const LS_FADE = 'pcremote.lampFade';
+const DAY_NAMES = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+const SCHED_ACTIONS = { on: 'увімкнути', off: 'вимкнути', fade: 'плавно вимкнути' };
+const TIMER_CHIPS = [[15, '15 хв'], [30, '30 хв'], [60, '1 год'], [90, '1,5 год']];
 let lamps = null;          // стан ламп поточного ПК (null — пульт на ПК старий, ламп не вміє)
 const lampViews = {};      // id → { el, update }
 const lampQueue = {};      // id → { busy, patch }: що ще надіслати (останнє бажання перемагає)
 let lampTimer;
 
 function lampGlow(l) {
+  if (l.mode === 'scene' && l.scene && l.scene.colors && l.scene.colors.length) {
+    const [h, s] = l.scene.colors[0];
+    return `hsl(${h} ${Math.max(35, s)}% 62%)`;
+  }
   if (l.mode === 'colour' && l.hue !== null) return `hsl(${l.hue} ${Math.max(35, l.sat)}% 62%)`;
   // біле: від теплого бурштинового через нейтральне до блакитнуватого холодного
   const t = (l.temp === null ? 30 : l.temp) / 100;  // 0 — тепле, 1 — холодне
@@ -971,10 +1045,38 @@ function lampGlow(l) {
   return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(' ')})`;
 }
 
+function liveScene(l) {
+  return l.mode === 'scene' && l.scene ? LIVE_SCENES.find((x) => x.num === l.scene.num
+    && (!l.scene.colors || x.colors.length === l.scene.colors.length)) : null;
+}
+const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+function timerEnd(l) {
+  return l.timer_left === null || l.timer_left === undefined ? null : hhmm(new Date(Date.now() + l.timer_left * 1000));
+}
 function lampStatus(l) {
   if (l.online === false) return 'не відповідає';
   if (l.on === null || l.on === undefined) return 'читаю стан…';
-  return l.on ? `увімкнена · ${l.brightness || 0}%` : 'вимкнена';
+  if (!l.on) return 'вимкнена';
+  const parts = ['увімкнена'];
+  if (l.mode === 'scene') parts.push(liveScene(l) ? `«${liveScene(l).name}»` : 'сцена');
+  parts.push(`${l.brightness || 0}%`);
+  const end = timerEnd(l);
+  if (end) parts.push((l.fading ? 'згасає до ' : 'до ') + end);
+  return parts.join(' · ');
+}
+function daysText(days) {
+  const k = days.join('');
+  if (k === '0123456') return 'щодня';
+  if (k === '01234') return 'будні';
+  if (k === '56') return 'вихідні';
+  return days.map((d) => DAY_NAMES[d]).join(', ');
+}
+function sceneBg(sc) {
+  if (sc.colors) return `linear-gradient(120deg, ${sc.colors.map(([h, s, v]) => `hsl(${h} ${s}% ${28 + v * 0.27}%)`).join(', ')})`;
+  if (sc.hue !== undefined) {
+    return `linear-gradient(120deg, hsl(${sc.hue} ${sc.sat}% ${18 + sc.brightness * 0.3}%), hsl(${sc.hue} ${sc.sat}% ${36 + sc.brightness * 0.2}%))`;
+  }
+  return `linear-gradient(120deg, rgb(58 40 22), ${lampGlow({ mode: 'white', temp: sc.temp })})`;
 }
 
 function lampSend(id, patch) {
@@ -982,6 +1084,9 @@ function lampSend(id, patch) {
   const prev = q.patch || {};
   if ('temp' in patch || 'mode' in patch) { delete prev.hue; delete prev.sat; }
   if ('hue' in patch || 'sat' in patch || 'mode' in patch) delete prev.temp;
+  if ('temp' in patch || 'hue' in patch || 'sat' in patch || 'mode' in patch) delete prev.scene;
+  if ('scene' in patch) ['mode', 'temp', 'hue', 'sat'].forEach((k) => delete prev[k]);
+  if ('timer' in patch) delete prev.fade;
   q.patch = { ...prev, ...patch };
   if (!q.busy) lampFlush(id);
 }
@@ -1023,26 +1128,35 @@ function setSlider(input, v) {
 function makeLamp(l) {
   const el = make('div', 'lamp');
   let cur = l;
+  let panel = null, lastMode;  // що показано: white | colour | scene (сцени можна відкрити, не міняючи світла)
   const head = make('div', 'lamp-head');
   const power = make('button', 'lamp-power');
   power.innerHTML = BULB_SVG;
   power.addEventListener('click', () => {
     buzz();
     const on = !cur.on;
-    lampState({ ...cur, on }, true);
+    lampState({ ...cur, on, ...(on ? {} : { timer_left: null, fading: false }) }, true);
     lampSend(cur.id, { on });
   });
   const title = make('div', 'lamp-title');
   const name = make('b');
   const sub = make('small');
   title.append(name, sub);
-  const seg = make('div', 'seg');
+  head.append(power, title);
+  const seg = make('div', 'seg lamp-modes');
   const segW = make('button', '', 'Біле');
   const segC = make('button', '', 'Колір');
-  segW.addEventListener('click', () => { buzz(); lampState({ ...cur, mode: 'white', on: true }, true); lampSend(cur.id, { mode: 'white' }); });
-  segC.addEventListener('click', () => { buzz(); lampState({ ...cur, mode: 'colour', on: true }, true); lampSend(cur.id, { mode: 'colour' }); });
-  seg.append(segW, segC);
-  head.append(power, title, seg);
+  const segS = make('button', '', 'Сцени');
+  segW.addEventListener('click', () => {
+    buzz(); panel = 'white';
+    lampState({ ...cur, mode: 'white', on: true }, true); lampSend(cur.id, { mode: 'white' });
+  });
+  segC.addEventListener('click', () => {
+    buzz(); panel = 'colour';
+    lampState({ ...cur, mode: 'colour', on: true }, true); lampSend(cur.id, { mode: 'colour' });
+  });
+  segS.addEventListener('click', () => { buzz(); panel = 'scene'; update(cur); });
+  seg.append(segW, segC, segS);
 
   const bHead = make('div', 'mon-head');
   const bVal = make('span', 'mon-val');
@@ -1092,8 +1206,155 @@ function makeLamp(l) {
     sw.append(b);
   });
   colour.append(hHead, hue, sw, sHead, sat);
+
+  // сцени
+  const scenes = make('div');
+  const calmGrid = make('div', 'scene-grid');
+  CALM_SCENES.forEach((sc) => {
+    const t = make('button', 'scene');
+    t.append(make('span', '', sc.name));
+    t.style.setProperty('--sc', sceneBg(sc));
+    t.addEventListener('click', () => {
+      buzz();
+      const patch = sc.hue !== undefined ? { hue: sc.hue, sat: sc.sat, brightness: sc.brightness }
+        : { temp: sc.temp, brightness: sc.brightness };
+      panel = 'scene';
+      lastMode = sc.hue !== undefined ? 'colour' : 'white';  // лишаємося на «Сцени», хоч лампа й перейде в колір
+      lampState({ ...cur, on: true, mode: lastMode, ...patch }, true);
+      lampSend(cur.id, patch);
+      toast(`«${sc.name}»`);
+    });
+    calmGrid.append(t);
+  });
+  const liveHead = make('div', 'lamp-sub');
+  liveHead.append(make('b', '', 'Живі'), make('span', '', 'кольори переливаються'));
+  const liveGrid = make('div', 'scene-grid');
+  const liveTiles = LIVE_SCENES.map((sc) => {
+    const t = make('button', 'scene');
+    t.append(make('span', '', sc.name));
+    t.style.setProperty('--sc', sceneBg(sc));
+    t.addEventListener('click', () => {
+      buzz();
+      panel = 'scene';
+      lampState({ ...cur, on: true, mode: 'scene', scene: { num: sc.num, colors: sc.colors } }, true);
+      lampSend(cur.id, { scene: { num: sc.num, mode: sc.mode, speed: sc.speed, colors: sc.colors } });
+    });
+    liveGrid.append(t);
+    return [sc, t];
+  });
+  const calmHead = make('div', 'lamp-sub');
+  calmHead.append(make('b', '', 'Спокійні'));
+  scenes.append(calmHead, calmGrid, liveHead, liveGrid);
+
+  // вимкнути через… (і плавно згаснути)
+  const timer = make('div');
+  const tmHead = make('div', 'lamp-sub');
+  const tmInfo = make('span');
+  tmHead.append(make('b', '', 'Вимкнути через'), tmInfo);
+  const tmChips = make('div', 'chips tm-chips');
+  const fadeOn = () => localStorage.getItem(LS_FADE) !== '0';
+  const tmButtons = TIMER_CHIPS.map(([m, text]) => {
+    const c = make('button', 'btn chip', text);
+    c.addEventListener('click', () => {
+      const fade = fadeOn();
+      buzz(); flash(c);
+      lampState({ ...cur, timer_left: m * 60, fading: fade }, true);
+      lampSend(cur.id, { timer: m, fade });
+      toast(fade ? `Лампа поступово згасне за ${text}` : `Лампа вимкнеться через ${text}`);
+    });
+    tmChips.append(c);
+    return c;
+  });
+  const tmCancel = make('button', 'btn chip x', '✕');
+  tmCancel.setAttribute('aria-label', 'Скасувати таймер лампи');
+  tmCancel.addEventListener('click', () => {
+    buzz();
+    lampState({ ...cur, timer_left: null, fading: false }, true);
+    lampSend(cur.id, { timer: 0 });
+  });
+  const fadeBtn = make('button', 'btn chip toggle', 'Плавно згасати');
+  const paintFade = () => {
+    fadeBtn.classList.toggle('on', fadeOn());
+    fadeBtn.setAttribute('aria-pressed', fadeOn() ? 'true' : 'false');
+  };
+  fadeBtn.addEventListener('click', () => { buzz(); localStorage.setItem(LS_FADE, fadeOn() ? '0' : '1'); paintFade(); });
+  paintFade();
+  tmChips.append(tmCancel, fadeBtn);
+  const tmNote = make('p', 'hint', 'Відлік веде комп’ютер: якщо він засне раніше, лампа лишиться ввімкненою.');
+  timer.append(tmHead, tmChips, tmNote);
+
+  // графік
+  const sched = make('details', 'lamp-sched');
+  const schSum = make('summary');
+  const schCount = make('small');
+  schSum.append(make('span', '', 'Графік'), schCount);
+  const schList = make('div');
+  const add = make('div', 'sched-add');
+  const tIn = make('input');
+  tIn.type = 'time'; tIn.value = '07:00';
+  tIn.setAttribute('aria-label', 'Час');
+  const pick = new Set([0, 1, 2, 3, 4]);
+  const days = make('div', 'days');
+  const dayBtns = DAY_NAMES.map((d, i) => {
+    const b = make('button', '', d);
+    b.addEventListener('click', () => { buzz(); if (pick.has(i)) pick.delete(i); else pick.add(i); paintDays(); });
+    days.append(b);
+    return b;
+  });
+  const paintDays = () => dayBtns.forEach((b, i) => b.classList.toggle('on', pick.has(i)));
+  paintDays();
+  let action = 'on';
+  const act = make('div', 'seg');
+  const actBtns = [['on', 'Увімкнути'], ['off', 'Вимкнути'], ['fade', 'Плавно вимкнути']].map(([a, text]) => {
+    const b = make('button', '', text);
+    b.addEventListener('click', () => { buzz(); action = a; paintAct(); });
+    act.append(b);
+    return [a, b];
+  });
+  const paintAct = () => actBtns.forEach(([a, b]) => b.classList.toggle('cur', a === action));
+  paintAct();
+  const addBtn = make('button', 'btn', 'Додати в графік');
+  addBtn.addEventListener('click', () => {
+    if (!/^\d\d:\d\d$/.test(tIn.value) || !pick.size) { toast('Вибери час і хоча б один день', true); return; }
+    buzz();
+    saveSchedule([...(cur.schedule || []), { time: tIn.value, days: [...pick].sort(), action, enabled: true }]);
+  });
+  add.append(tIn, days, act, addBtn);
+  const schNote = make('p', 'hint', 'Графік виконує комп’ютер: спрацює, якщо в цей час він увімкнений і не спить. '
+    + '«Плавно вимкнути» згасає 15 хвилин.');
+  sched.append(schSum, schList, add, schNote);
+
+  async function saveSchedule(list) {
+    try {
+      const d = await api('/api/lamp/setup', { action: 'schedule', id: cur.id, schedule: list });
+      if (d.lamps) renderLamps(d.lamps);
+      toast('Графік збережено');
+    } catch (e) { fail(e); }
+  }
+  function renderSchedule(list) {
+    const key = JSON.stringify(list);
+    if (schList.dataset.key === key) return;
+    schList.dataset.key = key;
+    schList.replaceChildren(...list.map((it, i) => {
+      const row = make('div', 'sched-row' + (it.enabled ? '' : ' off'));
+      const tog = make('button', 'btn chip toggle' + (it.enabled ? ' on' : ''));
+      tog.setAttribute('aria-label', (it.enabled ? 'Вимкнути' : 'Увімкнути') + ' пункт графіка ' + it.time);
+      tog.addEventListener('click', () => {
+        buzz();
+        saveSchedule(list.map((x, j) => (j === i ? { ...x, enabled: !x.enabled } : x)));
+      });
+      const del = make('button', 'icon-btn', '✕');
+      del.setAttribute('aria-label', 'Видалити пункт графіка ' + it.time);
+      del.addEventListener('click', () => { buzz(); saveSchedule(list.filter((_, j) => j !== i)); });
+      row.append(make('b', '', it.time), make('span', '', `${daysText(it.days)} · ${SCHED_ACTIONS[it.action] || it.action}`), tog, del);
+      return row;
+    }));
+    const n = list.length;
+    schCount.textContent = !n ? 'порожній' : n === 1 ? '1 пункт' : n < 5 ? `${n} пункти` : `${n} пунктів`;
+  }
+
   const note = make('p', 'hint');
-  el.append(head, bHead, bright, white, colour, note);
+  el.append(head, seg, bHead, bright, white, colour, scenes, timer, sched, note);
 
   function update(l) {
     cur = l;
@@ -1103,18 +1364,39 @@ function makeLamp(l) {
     power.classList.toggle('on', !!l.on && l.online !== false);
     power.style.setProperty('--glow', lampGlow(l));
     power.setAttribute('aria-label', l.on ? 'Вимкнути лампу' : 'Увімкнути лампу');
-    const isColour = l.mode === 'colour';
-    seg.hidden = !(l.has_colour && l.has_temp);
-    segW.className = isColour ? '' : 'cur';
-    segC.className = isColour ? 'cur' : '';
-    white.hidden = isColour || !l.has_temp;
-    colour.hidden = !isColour && l.has_temp || !l.has_colour;
+    if (l.mode !== lastMode) {  // лампа перейшла в інший режим — показуємо його
+      lastMode = l.mode;
+      panel = l.mode === 'scene' ? 'scene' : l.mode === 'colour' ? 'colour' : 'white';
+    }
+    let p = panel;
+    if (p === 'white' && !l.has_temp) p = l.has_colour ? 'colour' : 'white';
+    if (p === 'colour' && !l.has_colour) p = 'white';
+    segW.hidden = !l.has_temp;
+    segC.hidden = !l.has_colour;
+    seg.hidden = !(l.has_temp || l.has_colour);
+    segW.className = p === 'white' ? 'cur' : '';
+    segC.className = p === 'colour' ? 'cur' : '';
+    segS.className = p === 'scene' ? 'cur' : '';
+    white.hidden = p !== 'white' || !l.has_temp;
+    colour.hidden = p !== 'colour' || !l.has_colour;
+    scenes.hidden = p !== 'scene';
+    liveHead.hidden = liveGrid.hidden = !l.has_scene;
+    liveTiles.forEach(([sc, t]) => t.classList.toggle('cur', liveScene(l) === sc));
     setSlider(bright, l.brightness);
     if (l.brightness !== null && !bright.dataset.held) bVal.textContent = l.brightness + '%';
     setSlider(temp, l.temp);
     setSlider(hue, l.hue);
     setSlider(sat, l.sat);
     sat.style.setProperty('--hue-c', `hsl(${l.hue || 0} 100% 50%)`);
+    // таймер: лише для пульта 2.6+ і коли лампа на зв'язку
+    timer.hidden = !l.has_timer || l.online === false;
+    const end = timerEnd(l);
+    tmInfo.textContent = end ? (l.fading ? `згасає до ${end}` : `вимкнеться о ${end}`) : l.on ? '' : 'лампа вимкнена';
+    tmButtons.forEach((c) => { c.disabled = !l.on; });
+    tmCancel.hidden = !end;
+    tmNote.hidden = !end || l.timer_native !== false;
+    sched.hidden = !Array.isArray(l.schedule);
+    if (Array.isArray(l.schedule)) renderSchedule(l.schedule);
     note.hidden = l.online !== false;
     note.className = 'hint' + (l.error && /ключ/i.test(l.error) ? ' err' : '');
     note.textContent = l.error && /ключ/i.test(l.error) ? l.error
