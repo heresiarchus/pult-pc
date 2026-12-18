@@ -335,9 +335,165 @@
   }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.err { background: #4a2024; color: #ffd0d0; }
+
+  /* ---------- вигляд «пульт»: титановий корпус, кільця яскравості моніторів (типовий вигляд) */
+  body:not(.remote) #remote { display: none; }
+  body.remote .top, body.remote .tabs-bar, body.remote #panes { display: none; }
+  html:has(body.remote), body.remote { background: #0b0c0f; }
+  .rm { --key: #26292e; --lcd: #15171a; --rt: #e9ebef; --rmut: #9ea3ad; --rlab: #b5bac3; color: var(--rt); }
+  .rm-body {
+    max-width: 400px; margin: 0 auto; padding: 16px 18px 20px; border-radius: 44px; border: 1px solid #4a4e56;
+    background: linear-gradient(165deg, #393c42 0%, #2f3237 36%, #2a2d32 100%);
+    box-shadow: inset 0 2px 0 rgba(255,255,255,.08), inset 0 -2px 0 rgba(0,0,0,.35), 0 24px 60px rgba(0,0,0,.7);
+  }
+  .rk {
+    appearance: none; border: 0; margin: 0; padding: 0; font: inherit; color: var(--rt); background: var(--key); cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 1px 2px rgba(0,0,0,.55), 0 3px 6px rgba(0,0,0,.22);
+    transition: transform .08s ease, filter .15s ease, box-shadow .2s, color .2s, background-color .2s;
+  }
+  .rk:active, .rk.flash, .rk.held { transform: scale(.93); filter: brightness(1.35); }
+  .rk:disabled { opacity: .45; }
+  .rk svg { width: 21px; height: 21px; flex: none; }
+  .rm-top { display: flex; gap: 8px; }
+  .rm-lcd {
+    flex: 1; min-width: 0; height: 48px; border-radius: 14px; justify-content: flex-start; gap: 10px; padding: 0 10px 0 13px;
+    background: var(--lcd); box-shadow: inset 0 2px 5px rgba(0,0,0,.65), 0 1px 0 rgba(255,255,255,.05); text-align: left;
+  }
+  .rm-lcd:active { transform: none; filter: brightness(1.25); }
+  .rm-led { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #6b707a; }
+  .rm-led.ok { background: #3ddc84; box-shadow: 0 0 8px #3ddc84; }
+  .rm-led.off { background: #ff6b6b; box-shadow: 0 0 8px #ff6b6b; }
+  .rm-led.auth, .rm-led.other { background: #ffb547; box-shadow: 0 0 8px #ffb547; }
+  .rm-lcd-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+  .rm-lcd-t b { font-size: 15.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rm-lcd-t small { font-size: 11.5px; color: var(--rmut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rm-lcd .chev { width: 16px; height: 16px; }
+  .rm-sq { position: relative; flex: none; width: 48px; height: 48px; border-radius: 14px; }
+  .rm-badge { position: absolute; top: 8px; right: 8px; width: 9px; height: 9px; border-radius: 50%; background: #ffb547;
+    box-shadow: 0 0 6px #ffb547; }
+  .rm-sq.spin svg { animation: spin .9s linear infinite; }
+
+  .rm-power { display: flex; justify-content: space-around; gap: 4px; margin-top: 16px; }
+  .rm-pw { flex: 1 1 0; min-width: 0; max-width: 88px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .rm-pw .rk { width: 48px; height: 48px; border-radius: 50%; color: var(--c, var(--rt)); }
+  .rm-pw .rk.lit { box-shadow: 0 0 0 2px var(--c), 0 0 16px -3px var(--c), inset 0 1px 0 rgba(255,255,255,.07); }
+  .rm-pw .rk.dim { color: #7d828c; }
+  .rm-pw .rk.busy { opacity: .55; pointer-events: none; }
+  .rm-pw small { max-width: 100%; font-size: 11.5px; font-weight: 700; color: var(--rlab); white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+
+  .rm-presets {
+    display: grid; grid-template-columns: repeat(5, 1fr); margin-top: 16px; height: 38px; padding: 3px; border-radius: 19px;
+    background: var(--lcd); box-shadow: inset 0 2px 5px rgba(0,0,0,.65), 0 1px 0 rgba(255,255,255,.05);
+  }
+  .rm-presets button { border: 0; border-radius: 16px; background: transparent; color: #c5c9d1; font: inherit; font-size: 14.5px;
+    font-weight: 800; cursor: pointer; padding: 0; transition: background-color .15s, color .15s; }
+  .rm-presets button.cur { background: var(--c, #f5a524); color: #1b1d21; }
+  .rm-presets button:active, .rm-presets button.flash { background: rgba(255,255,255,.14); }
+  .rm-presets.off { opacity: .4; }
+
+  .rm-dial { position: relative; width: min(264px, 72vw); aspect-ratio: 1; margin: 16px auto 0; --cs: 50%; }
+  .rm-dial svg.rings { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .rm-face { fill: #1b1d21; }
+  .rm-track { fill: none; stroke: #2c2f35; }
+  .rm-track.act { stroke: #363a41; }
+  .rm-track.na { stroke: #3a3e45; stroke-dasharray: 2 7; }
+  .rm-arc { fill: none; stroke-linecap: round; transition: stroke-dasharray .15s linear; }
+  .rm-arc.off { stroke: #5b6069; }
+  .rm-dial.drag .rm-arc { transition: none; }
+  .rm-num { font: 800 11px system-ui, sans-serif; text-anchor: middle; }
+  .rm-hit { fill: none; stroke: transparent; pointer-events: stroke; touch-action: none; cursor: grab; outline: none; }
+  .rm-hit:focus-visible { stroke: rgba(255,255,255,.1); }
+  .rm-center {
+    position: absolute; inset: 0; margin: auto; width: var(--cs); height: var(--cs); border-radius: 50%; flex-direction: column; gap: 2px;
+    background: linear-gradient(165deg, #393c42, #2b2e33); box-shadow: inset 0 2px 0 rgba(255,255,255,.08), 0 4px 12px rgba(0,0,0,.55);
+  }
+  .rm-vals { display: flex; align-items: baseline; justify-content: center; gap: 9px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .rm-vals b { font-size: 27px; font-weight: 800; }
+  .rm-vals b small { font-size: 15px; font-weight: 700; margin-left: 1px; }
+  .rm-vals.n1 b { font-size: 36px; }
+  .rm-vals.n3 b, .rm-vals.n4 b { font-size: 19px; }
+  .rm-vals.n4 { gap: 6px; }
+  .rm-vals .na { color: #6b707a; }
+  .rm-center > small { display: flex; align-items: center; gap: 4px; max-width: 86%; font-size: 11.5px; font-weight: 700; color: #c5c9d1; }
+  .rm-center > small span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rm-center > small svg { width: 13px; height: 13px; }
+  .rm-more { position: absolute; right: -4px; bottom: 2px; width: 40px; height: 40px; border-radius: 50%; }
+  .rm-more svg { width: 19px; height: 19px; }
+  .rm-note { margin: 10px 6px 0; font-size: 12.5px; color: var(--rmut); text-align: center; line-height: 1.4; }
+  .rm-note.err { color: #ff9a9a; }
+
+  .rm-media { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
+  .rm-media .rk { width: 50px; height: 50px; border-radius: 50%; }
+  .rm-media .rk b { font-size: 13.5px; font-weight: 800; }
+  .rm-media .rm-play { width: 66px; height: 66px; background: #e9ebef; color: #1b1d21; }
+  .rm-media .rm-play svg { width: 30px; height: 30px; }
+  .rm-vol {
+    display: flex; align-items: stretch; height: 50px; margin-top: 14px; border-radius: 25px; overflow: hidden; background: var(--key);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 1px 2px rgba(0,0,0,.55), 0 3px 6px rgba(0,0,0,.22);
+  }
+  .rm-vol .rk { width: 84px; border-radius: 0; background: transparent; box-shadow: none; }
+  .rm-vol .rk:active, .rm-vol .rk.flash, .rm-vol .rk.held { transform: none; filter: none; background: rgba(255,255,255,.1); }
+  .rm-vol .rm-mute { flex: 1; width: auto; font-size: 14px; font-weight: 800; gap: 8px;
+    box-shadow: -1px 0 0 rgba(0,0,0,.35), 1px 0 0 rgba(0,0,0,.35); }
+  .rm-yt { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+  .rm-yt .rk { height: 58px; border-radius: 15px; flex-direction: column; gap: 3px; padding: 0 2px; font-size: 11.5px; font-weight: 700;
+    color: #d5d8de; min-width: 0; }
+  .rm-yt .rk svg { width: 19px; height: 19px; }
+  .rm-yt .rk i { font-style: normal; font-size: 16px; font-weight: 800; line-height: 19px; }
+  .rm-yt .rk span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .rm-lamp { margin-top: 18px; padding-top: 12px; border-top: 1px solid rgba(0,0,0,.4); box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+  .rm-lamp-head { display: flex; align-items: center; gap: 8px; min-height: 38px; }
+  .rm-lamp-name { flex: none; max-width: 48%; border: 0; background: none; color: var(--rt); font: inherit; font-size: 15px; font-weight: 800;
+    padding: 6px 0; display: flex; align-items: center; gap: 3px; cursor: pointer; }
+  .rm-lamp-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rm-lamp-name svg { width: 15px; height: 15px; flex: none; color: var(--rmut); }
+  .rm-lamp-st { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.3; color: var(--rmut); overflow: hidden;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .rm-lamp-st.err { color: #ff9a9a; }
+  .rm-lamp-head .rk { flex: none; width: 38px; height: 38px; border-radius: 50%; }
+  .rm-lamp-head .rk svg { width: 18px; height: 18px; }
+  .rm-strip { display: flex; gap: 8px; overflow-x: auto; margin: 6px -18px 0; padding: 4px 18px 6px; scroll-snap-type: x proximity;
+    scrollbar-width: none; overscroll-behavior-x: contain; }
+  .rm-strip::-webkit-scrollbar { display: none; }
+  .rm-chip { flex: none; width: 58px; scroll-snap-align: start; border: 0; background: none; padding: 0; color: #c5c9d1; font: inherit;
+    display: flex; flex-direction: column; align-items: center; gap: 5px; cursor: pointer; }
+  .rm-chip i { width: 46px; height: 46px; border-radius: 50%; background: var(--sc); transition: transform .08s, box-shadow .15s;
+    box-shadow: inset 0 0 0 2px rgba(0,0,0,.22), 0 2px 5px rgba(0,0,0,.4); }
+  .rm-chip:active i { transform: scale(.88); }
+  .rm-chip.cur i { box-shadow: 0 0 0 2px #2c2f34, 0 0 0 4px #e9ebef; }
+  .rm-chip small { max-width: 100%; font-size: 10.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rm-sep { flex: none; width: 1px; margin: 8px 3px 22px; background: rgba(0,0,0,.4); box-shadow: 1px 0 0 rgba(255,255,255,.05); }
+  .rm-lamp-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  .rm-lamp-row > .rk { flex: none; width: 48px; height: 48px; border-radius: 50%; }
+  .rm-lpow.on { color: #1d1606; background: var(--glow, #ffd28a); box-shadow: 0 0 22px -3px var(--glow, #ffd28a), inset 0 1px 0 rgba(255,255,255,.3); }
+  .rm-ltm.lit { color: #ffb547; box-shadow: 0 0 0 2px #ffb547, inset 0 1px 0 rgba(255,255,255,.07); }
+  .rm-lbr { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; font-weight: 700; color: var(--rmut); }
+  .rm-lbr input[type=range] { height: 34px; border-radius: 17px; box-shadow: inset 0 2px 4px rgba(0,0,0,.55);
+    background: linear-gradient(90deg, var(--glow, #ffb46b) 0 var(--v, 50%), var(--lcd) var(--v, 50%) 100%); }
+  .rm-lbr input[type=range]::-webkit-slider-thumb { height: 22px; }
+  .rm-lbr input[type=range]::-moz-range-thumb { height: 22px; }
+  .rm-dis { opacity: .45; pointer-events: none; }
+  .rm-lempty p { margin: 6px 2px 10px; font-size: 13px; color: var(--rmut); line-height: 1.45; }
+  .rm-lempty .rk { width: 100%; height: 46px; border-radius: 14px; font-size: 14.5px; font-weight: 700; gap: 8px; }
+  .rm-lempty .rk svg { color: #ffb547; }
+  .rm-fine { max-width: 400px; margin: 14px auto 0; padding: 0 12px; color: #6f7480; font-size: 12.5px; line-height: 1.45; }
+  .rm-fine p { margin: 0 0 6px; }
+  @media (max-width: 380px) {
+    .rm-body { padding: 14px 13px 18px; border-radius: 38px; }
+    .rm-strip { margin: 6px -13px 0; padding: 4px 13px 6px; }
+    .rm-yt .rk { font-size: 10.5px; }
+  }
+
+  /* вигляд: пульт чи вкладки (у меню ПК) */
+  .view-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; font-size: 15px; }
+  .view-row .seg button { padding: 9px 14px; }
 </style>
 </head>
 <body>
+<script>if (localStorage.getItem('pcremote.view') !== 'classic') document.body.classList.add('remote');</script>
 <header class="top">
   <button id="pcBtn" class="pc-btn" aria-haspopup="dialog" aria-label="Вибрати комп’ютер">
     <span class="os" id="pcOs"></span>
@@ -356,6 +512,121 @@
 </div>
 <div id="updateBox" class="banner info" hidden></div>
 <div id="warn" class="banner" hidden></div>
+<div id="shareNote" class="share-note" hidden>
+  <p id="shareText"></p>
+  <button class="btn" data-act="yt_play">
+    <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M7 5.5v13L18 12z"/></svg>
+    Запустити відео на ПК
+  </button>
+</div>
+
+<main id="remote" class="rm" aria-label="Пульт">
+<div class="rm-body">
+  <div class="rm-top">
+    <button class="rk rm-lcd" id="rmPc" aria-haspopup="dialog" aria-label="Вибрати комп’ютер">
+      <i class="rm-led" id="rmLed"></i>
+      <span class="rm-lcd-t"><b id="rmName">Пульт ПК</b><small id="rmSub">з’єднання…</small></span>
+      <svg class="chev ico" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <button class="rk rm-sq" id="rmUpd" aria-label="Перевірити оновлення">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+      <i class="rm-badge" id="rmUpdDot" hidden></i>
+    </button>
+    <button class="rk rm-sq" id="rmAdd" aria-label="Додати комп’ютер">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </div>
+
+  <div class="rm-power" id="rmPower">
+    <div class="rm-pw"><button class="rk" id="rmScreens"></button><small id="rmScreensT">Екран</small></div>
+    <div class="rm-pw"><button class="rk" id="rmSleep" aria-label="Таймер сну ПК">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+    </button><small id="rmSleepT">Сон ПК</small></div>
+  </div>
+
+  <div class="rm-presets" id="rmPresets" role="group" aria-label="Яскравість моніторів">
+    <button data-b="0">0</button><button data-b="25">25</button><button data-b="50">50</button><button data-b="75">75</button><button data-b="100">100</button>
+  </div>
+  <div class="rm-dial" id="rmDial">
+    <svg class="rings" id="rmRings" viewBox="0 0 248 248"></svg>
+    <button class="rk rm-center" id="rmCenter"><span class="rm-vals" id="rmVals"></span><small id="rmCap"></small></button>
+    <button class="rk rm-more" id="rmMonMore" aria-label="Монітори й сон: усе">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3.4"/></svg>
+    </button>
+  </div>
+  <p class="rm-note" id="rmMonNote" hidden></p>
+
+  <div class="rm-media">
+    <button class="rk" data-act="media_prev" aria-label="Попереднє відео">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M6 6h2.2v12H6zM9.5 12 18 6v12z"/></svg>
+    </button>
+    <button class="rk" data-act="yt_back" aria-label="Назад на 10 секунд"><b>−10</b></button>
+    <button class="rk rm-play" data-act="media_play_pause" aria-label="Пауза або відтворення">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M3.5 6.2v11.6L12 12zM14 6.5h2.6v11H14zM18.6 6.5h2.6v11h-2.6z"/></svg>
+    </button>
+    <button class="rk" data-act="yt_forward" aria-label="Вперед на 10 секунд"><b>+10</b></button>
+    <button class="rk" data-act="media_next" aria-label="Наступне відео">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M15.8 6H18v12h-2.2zM6 6l8.5 6L6 18z"/></svg>
+    </button>
+  </div>
+  <div class="rm-vol">
+    <button class="rk" data-act="vol_down" data-times="2" data-hold aria-label="Тихіше">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+    </button>
+    <button class="rk rm-mute" data-act="vol_mute" aria-label="Вимкнути звук">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M3 9.5h3.5L11 5.5v13l-4.5-4H3z"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>
+      Звук
+    </button>
+    <button class="rk" data-act="vol_up" data-times="2" data-hold aria-label="Гучніше">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </div>
+  <div class="rm-yt">
+    <button class="rk" data-act="yt_fullscreen" aria-label="YouTube на весь екран">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>Екран</span>
+    </button>
+    <button class="rk" data-act="yt_captions" aria-label="Субтитри"><i style="color:#ff6b5e">CC</i><span>Субтитри</span></button>
+    <button class="rk" data-act="yt_slower" aria-label="Повільніше"><i style="color:#6cb8ff">−</i><span>Повільніше</span></button>
+    <button class="rk" data-act="yt_faster" aria-label="Швидше"><i style="color:#ffb547">+</i><span>Швидше</span></button>
+  </div>
+
+  <section class="rm-lamp" id="rmLamp" aria-label="Лампа">
+    <div class="rm-lamp-head">
+      <button class="rm-lamp-name" id="rmLampName"><span id="rmLampNameT">Лампа</span><svg class="ico" id="rmLampNext" viewBox="0 0 24 24" hidden><path d="M9 6l6 6-6 6"/></svg></button>
+      <span class="rm-lamp-st" id="rmLampSt"></span>
+      <button class="rk" id="rmLampMore" aria-label="Лампа: усі налаштування">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3.4"/></svg>
+      </button>
+    </div>
+    <div id="rmLampCtl" hidden>
+      <div class="rm-strip" id="rmStrip"></div>
+      <div class="rm-lamp-row">
+        <button class="rk rm-lpow" id="rmLampPow" aria-label="Увімкнути лампу">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+        </button>
+        <label class="rm-lbr"><span id="rmLampBrT">Яскравість лампи</span>
+          <input type="range" id="rmLampBr" min="1" max="100" step="1" aria-label="Яскравість лампи"></label>
+        <button class="rk rm-ltm" id="rmLampTm" aria-label="Таймер і графік лампи">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="rm-lempty" id="rmLampEmpty">
+      <p id="rmLampMsg">Читаю лампи…</p>
+      <button class="rk" id="rmLampSetup" hidden>
+        <svg class="ico" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.1v.1h5v-.1c0-.8.4-1.5 1.1-2.1A6 6 0 0 0 12 3z"/></svg>
+        Підключити лампу
+      </button>
+    </div>
+  </section>
+</div>
+<div class="rm-fine">
+  <p>−10, +10, «Екран», субтитри й швидкість натискають клавіші YouTube: вкладка з YouTube на ПК має бути відкрита й активна.</p>
+  <p id="rmVolHint" hidden>Гучність можна міняти й кнопками гучності телефона.</p>
+  <p id="rmShareHint" hidden>Інше відео — з телефона: у YouTube «Поділитися» → «Відкрити на ПК».</p>
+  <p>Вигляд з вкладками, як раніше: натисни на назву ПК угорі → «Вигляд» → «Вкладки».</p>
+</div>
+</main>
 
 <div class="tabs-bar">
   <nav class="tabs" id="tabs" role="tablist" aria-label="Що керувати">
@@ -369,13 +640,6 @@
 <main class="panes" id="panes">
 <section class="pane" data-pane="yt" role="tabpanel" aria-label="YouTube">
 <div class="card">
-  <div id="shareNote" class="share-note" hidden>
-    <p id="shareText"></p>
-    <button class="btn" data-act="yt_play">
-      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M7 5.5v13L18 12z"/></svg>
-      Запустити відео на ПК
-    </button>
-  </div>
   <div class="media">
     <button class="btn" data-act="media_prev" aria-label="Попереднє відео">
       <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M6 6h2.2v12H6zM9.5 12 18 6v12z"/></svg>
@@ -490,6 +754,7 @@
     <div class="timer-head"><b>Окремі монітори</b></div>
     <div class="pw-grid" id="monPowerList"></div>
   </div>
+  <div id="sleepBox">
   <div class="timer-head"><b>Таймер сну ПК</b><span id="timerInfo">вимкнено</span></div>
   <div class="chips" id="timer">
     <button class="btn chip" data-min="15">15 хв</button>
@@ -502,6 +767,7 @@
     <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
     Приспати ПК зараз
   </button>
+  </div>
 </div>
 </section>
 </main>
@@ -532,7 +798,22 @@
       </form>
     </details>
     <label id="volKeysRow" class="toggle" hidden><input type="checkbox" id="volKeys">Кнопки гучності телефона керують звуком ПК</label>
+    <div class="view-row"><span>Вигляд</span>
+      <div class="seg" id="viewSeg"><button data-view="remote">Пульт</button><button data-view="classic">Вкладки</button></div>
+    </div>
     <div id="versionBox" class="versions"></div>
+  </div>
+</div>
+
+<div id="dsheet" class="sheet" hidden>
+  <div class="sheet-bg" data-dclose></div>
+  <div class="sheet-panel" role="dialog" aria-labelledby="dsTitle">
+    <div class="grip"></div>
+    <div class="sheet-head">
+      <h3 id="dsTitle"></h3>
+      <button class="icon-btn" data-dclose aria-label="Закрити"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="dsBody"></div>
   </div>
 </div>
 
@@ -743,12 +1024,12 @@ function syncVolumeKeys() {
   try { APP.setVolumeKeys(!!pc && status[pc.id] === 'ok' && volumeKeysWanted()); } catch (e) { /* старий застосунок */ }
 }
 window.pultVolumeKey = (dir) => {
-  const btn = document.querySelector(`[data-act="vol_${dir === 'up' ? 'up' : 'down'}"]`);
-  if (btn) flash(btn);
+  document.querySelectorAll(`[data-act="vol_${dir === 'up' ? 'up' : 'down'}"]`).forEach(flash);
   api('/api/action', { action: dir === 'up' ? 'vol_up' : 'vol_down', times: 2 }).catch(fail);
 };
 window.pultBack = () => {  // кнопка «Назад» у застосунку: спершу закрити сканер чи панель
   if (!$('#scan').hidden) { closeScanner(); return true; }
+  if (!$('#dsheet').hidden) { closeDetail(); return true; }
   if ($('#sheet').hidden) return false;
   closeSheet();
   return true;
@@ -757,6 +1038,7 @@ window.pultBack = () => {  // кнопка «Назад» у застосунк�
 function renderHeader() {
   syncVolumeKeys();
   renderAddBox();
+  rmHeader();
   const pc = current();
   if (!pc) {
     $('#pcName').textContent = 'Пульт ПК';
@@ -1026,6 +1308,7 @@ function makeSlider(m) {
   input.addEventListener('input', () => {
     paint();
     if (m.index === null) sliders.forEach((s) => { if (s.index !== null) s.set(input.value); });
+    rmSetVals(m.index, Number(input.value));
     push();
   });
   input.addEventListener('change', () => { push(); setTimeout(flushMonitors, 1600); });
@@ -1040,6 +1323,7 @@ function monitorsNote(...nodes) {
   monDeferred = null;
   sliders.length = 0;
   $('#monitors').replaceChildren(...nodes);
+  dialNote(nodes.map((n) => n.textContent).join(' '), nodes.some((n) => n.classList.contains('err')));
 }
 
 // новий список з ПК відкладено, поки рухали повзунок, — показати його тепер
@@ -1059,6 +1343,7 @@ function renderMonitors(list, error) {
     return;
   }
   monDeferred = null;
+  dialRender(list, error);
   if (sig === monSig && sliders.length) {  // ті самі монітори — лише нові значення, без перебудови
     sliders.forEach((s) => s.set(s.index === null ? avg : (list.find((m) => m.index === s.index) || {}).brightness));
     renderPower(list.length > 1 ? list.filter((m) => m.power) : []);
@@ -1086,6 +1371,12 @@ function renderPower(list) {
   $('#screenOff span').textContent = list.length ? 'Вимкнути всі' : 'Вимкнути екран';
   $('#screenOn span').textContent = list.length ? 'Увімкнути всі' : 'Увімкнути';
   $('#screenOff').dataset.toast = list.length ? 'Усі екрани вимкнено' : 'Екран вимкнено';
+  rmPowerRender(list);
+}
+
+// вимкнути чи ввімкнути окремий монітор (DDC/CI чи вбудований екран ноутбука)
+function monitorPower(m, on) {
+  return api('/api/monitor_power', { display: m.index, on }, 20000);
 }
 
 function powerButton(m) {
@@ -1105,7 +1396,7 @@ function powerButton(m) {
     buzz(); flash(b);
     b.classList.add('busy');
     note.textContent = turnOn ? 'вмикаю…' : 'вимикаю…';
-    api('/api/monitor_power', { display: m.index, on: turnOn }, 20000)
+    monitorPower(m, turnOn)
       .then(() => {
         paint(!turnOn);
         toast(`«${m.name}» ${turnOn ? 'увімкнено' : 'вимкнено'}`);
@@ -1122,6 +1413,7 @@ $('#presets').addEventListener('click', (e) => {
   if (!b) return;
   buzz(); flash(b);
   sliders.forEach((s) => s.set(b.dataset.b));
+  rmSetVals(null, Number(b.dataset.b));
   brightSend(null, Number(b.dataset.b));
 });
 
@@ -1376,7 +1668,7 @@ function makeLamp(l) {
   scenes.append(calmHead, calmGrid, liveHead, liveGrid);
 
   // вимкнути через… (і плавно згаснути)
-  const timer = make('div');
+  const timer = make('div', 'lamp-timer');
   const tmHead = make('div', 'lamp-sub');
   const tmInfo = make('span');
   tmHead.append(make('b', '', 'Вимкнути через'), tmInfo);
@@ -1546,6 +1838,7 @@ function lampState(l, optimistic) {
   lamps[i] = l;
   if (lampViews[l.id]) lampViews[l.id].update(l);
   renderLampGlow();
+  rmLamp();
 }
 
 // why — чому ламп немає (list === null): nopc | wait | off | old;
@@ -1567,6 +1860,7 @@ function renderLamps(list, why, since) {
     note.hidden = false;
     renderLampGlow();
     renderLampSetup();
+    rmLamp();
     return;
   }
   note.hidden = true;
@@ -1589,6 +1883,7 @@ function renderLamps(list, why, since) {
   clearTimeout(lampTimer);
   if (lamps.some((l) => !l.fresh)) lampTimer = setTimeout(loadLamps, 1500);
   renderLampSetup();
+  rmLamp();
 }
 
 async function loadLamps() {
@@ -1710,6 +2005,7 @@ function renderTimer() {
   const info = $('#timerInfo');
   $('#timerCancel').hidden = !deadline;
   info.classList.toggle('on', !!deadline);
+  rmSleepRender();
   if (!deadline) { info.textContent = 'вимкнено'; return; }
   const minutes = Math.max(0, Math.round((deadline - Date.now()) / 60000));
   const at = new Date(deadline).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
@@ -2272,6 +2568,7 @@ function renderUpdate() {
   if (updateRun) {
     box.replaceChildren(make('p', 'upd-progress', updateRun));
     box.hidden = false;
+    $('#rmUpdDot').hidden = false;
     return;
   }
   const pc = current();
@@ -2280,6 +2577,7 @@ function renderUpdate() {
   const later = localStorage.getItem(LS_LATER);
   const pcNew = pc && u && u.available && later !== `${pc.id}:${u.latest}`;
   const appNew = pc && appUpdate(s) && later !== `app:${s.apk_code}`;
+  $('#rmUpdDot').hidden = !(pcNew || appNew);
   if (!pcNew && !appNew) { box.hidden = true; return; }
   const items = [];
   const actions = make('div', 'merge-actions');
@@ -2313,17 +2611,20 @@ function renderVersions() {
   const items = lines.map((l) => make('p', '', l));
   if (pc && s && s.update) {
     const b = make('button', 'link-btn', 'Перевірити оновлення');
-    b.addEventListener('click', () => checkUpdates(b));
+    b.addEventListener('click', () => checkUpdates((busy) => {
+      b.disabled = busy;
+      b.textContent = busy ? 'Перевіряю…' : 'Перевірити оновлення';
+    }));
     items.push(b);
   }
   box.replaceChildren(...items);
 }
 
-async function checkUpdates(btn) {
+// busy(true/false) — показати, що перевірка йде (текст посилання чи обертання значка на пульті)
+async function checkUpdates(busy) {
   const pc = current();
   if (!pc) return;
-  btn.disabled = true;
-  btn.textContent = 'Перевіряю…';
+  busy(true);
   try {
     const u = await call(pc, '/api/update', { action: 'check' }, 30000);
     if (lastState) lastState.update = u;
@@ -2338,8 +2639,7 @@ async function checkUpdates(btn) {
   } catch (e) {
     toast(e.message, true);
   }
-  btn.disabled = false;
-  btn.textContent = 'Перевірити оновлення';
+  busy(false);
   renderVersions();
 }
 
@@ -2403,6 +2703,587 @@ window.__pultAppUpdate = (state, detail) => {
   renderUpdate();
 };
 
+// ---------- вигляд «пульт» (типовий): усе на одному «пульті» з кільцями яскравості моніторів.
+// «Вкладки» — попередній вигляд з трьома блоками (YouTube · Лампа · Монітор), вмикається в меню ПК.
+// Рідше потрібне (повзунки кожного монітора, графік лампи, таймер сну) пульт відкриває панеллю знизу:
+// туди на час переїжджає відповідна картка з вкладок, тож усе працює так само, як там.
+const LS_VIEW = 'pcremote.view';
+const LS_LINK = 'pcremote.linked';
+const LS_LAMPSEL = 'pcremote.lampSel';
+const RING_COLORS = ['#f5a524', '#6cb8ff', '#5fd79c', '#e48bff'];
+const SCREEN_SVG = '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8 20h8M12 16.5V20"/></svg>';
+const SCREEN_OFF_SVG = '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8 20h8M12 16.5V20M3.5 3l17 15"/></svg>';
+const LINK_SVG = '<svg class="ico" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
+const UNLINK_SVG = '<svg class="ico" viewBox="0 0 24 24"><path d="M9 15l-1.5 1.5a3.5 3.5 0 0 1-5-5L4 10M15 9l1.5-1.5a3.5 3.5 0 0 1 5 5L20 14"/></svg>';
+const LAMP_SHORT = { 'Помаранчевий': 'Помаранч', 'Бірюзовий': 'Бірюза', 'Фіолетовий': 'Фіолет', 'Північне сяйво': 'Сяйво',
+  'Захід сонця': 'Захід' };
+const rm = {
+  mons: [],        // монітори поточного ПК; кільця — перші чотири
+  vals: {},        // монітор → яскравість, яку зараз показано
+  linked: localStorage.getItem(LS_LINK) === '1',  // кільця разом: тягнеш одне — змінюються всі
+  active: 0,       // кільце, яке змінюють кнопки 0…100, коли кільця окремо
+  sig: null, note: '', drag: null, screensOff: false, pc: undefined, strip: '',
+};
+const ringsSvg = $('#rmRings');
+
+// --- вигляд
+function applyView(view) {
+  const remote = view !== 'classic';
+  document.body.classList.toggle('remote', remote);
+  $('#viewSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('cur', (b.dataset.view === 'remote') === remote));
+  if (remote) return;
+  closeDetail();
+  showPane(paneNow ? paneNow.dataset.pane : localStorage.getItem(LS_TAB) || 'yt', false);
+}
+$('#viewSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-view]');
+  if (!b) return;
+  buzz();
+  localStorage.setItem(LS_VIEW, b.dataset.view);
+  applyView(b.dataset.view);
+  closeSheet();
+  window.scrollTo(0, 0);
+});
+
+// --- панель знизу з карткою з вкладок
+const DETAILS = {
+  lamp: ['Лампа', () => $('[data-pane="lamp"] > .card')],
+  mon: ['Монітори й сон', () => $('[data-pane="mon"] > .card')],
+  sleep: ['Сон ПК', () => $('#sleepBox')],
+};
+let detail = null;  // { el, mark }: що показано в панелі й де йому місце у вкладках
+function openDetail(kind, focus) {
+  closeDetail();
+  const [title, find] = DETAILS[kind];
+  const el = find();
+  if (!el) return;
+  const mark = document.createComment(kind);
+  el.replaceWith(mark);
+  $('#dsBody').replaceChildren(el);
+  $('#dsTitle').textContent = title;
+  $('#dsheet').hidden = false;
+  detail = { el, mark };
+  const panel = $('#dsheet .sheet-panel');
+  panel.scrollTop = 0;
+  if (focus) {
+    requestAnimationFrame(() => {
+      panel.scrollTop += focus.getBoundingClientRect().top - panel.getBoundingClientRect().top - 12;
+    });
+  }
+}
+function closeDetail() {
+  if (!detail) return;
+  detail.mark.replaceWith(detail.el);
+  detail = null;
+  $('#dsheet').hidden = true;
+}
+document.querySelectorAll('[data-dclose]').forEach((el) => el.addEventListener('click', closeDetail));
+
+// --- верх пульта: ПК, оновлення, додати ПК
+function rmHeader() {
+  const pc = current();
+  $('#rmName').textContent = pc ? label(pc) : 'Пульт ПК';
+  $('#rmSub').textContent = pc ? [OS_NAMES[pc.os], subStatus(pc)].filter(Boolean).join(' · ') : 'додай комп’ютер';
+  $('#rmLed').className = 'rm-led ' + (pc ? status[pc.id] || 'wait' : 'auth');
+  const id = pc ? pc.id : null;
+  if (rm.pc !== id) {  // інший ПК: що там з екранами, не знаємо
+    rm.pc = id;
+    rm.screensOff = false;
+    rmScreensPaint();
+  }
+}
+$('#rmPc').addEventListener('click', () => { buzz(); openSheet(); });
+$('#rmAdd').addEventListener('click', () => {
+  buzz();
+  if (APP) { scanToAdd(addable()); return; }
+  openSheet();
+  $('#addForm').closest('details').open = true;
+});
+$('#rmUpd').addEventListener('click', () => {
+  buzz();
+  const b = $('#rmUpd');
+  if (!$('#updateBox').hidden) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  const pc = current();
+  if (!pc) { openSheet(); return; }
+  if (!lastState) { toast(`Немає зв’язку з «${label(pc)}»`, true); return; }
+  checkUpdates((busy) => { b.disabled = busy; b.classList.toggle('spin', busy); });
+});
+
+// --- ряд живлення: окремі монітори, усі екрани, сон ПК
+function rmPowerRender(list) {
+  const box = $('#rmPower');
+  box.querySelectorAll('.rm-pw.mon').forEach((e) => e.remove());
+  box.prepend(...list.map((m) => {
+    const n = rm.mons.findIndex((x) => x.index === m.index);
+    const wrap = make('div', 'rm-pw mon');
+    const b = make('button', 'rk');
+    b.innerHTML = POWER_SVG;
+    b.style.setProperty('--c', RING_COLORS[n] || '#e9ebef');
+    const paint = (off) => {
+      b.classList.toggle('lit', !off);
+      b.classList.toggle('dim', off);
+      b.setAttribute('aria-label', `${off ? 'Увімкнути' : 'Вимкнути'} «${m.name}»`);
+    };
+    paint(!!m.off);
+    b.addEventListener('click', () => {
+      const turnOn = b.classList.contains('dim');
+      buzz(); flash(b);
+      b.classList.add('busy');
+      paint(!turnOn);
+      monitorPower(m, turnOn)
+        .then(() => { toast(`«${m.name}» ${turnOn ? 'увімкнено' : 'вимкнено'}`); refresh(false); })
+        .catch((e) => { paint(turnOn); fail(e); })
+        .finally(() => b.classList.remove('busy'));
+    });
+    wrap.append(b, make('small', '', n >= 0 && n < RING_COLORS.length ? `Монітор ${n + 1}` : m.name));
+    return wrap;
+  }));
+  $('#rmScreensT').textContent = list.length ? 'Усі екрани' : 'Екран';
+  rmScreensPaint();
+}
+function rmScreensPaint() {
+  const b = $('#rmScreens');
+  const many = !!$('#rmPower .rm-pw.mon');
+  b.innerHTML = rm.screensOff ? SCREEN_OFF_SVG : SCREEN_SVG;
+  b.classList.toggle('dim', rm.screensOff);
+  b.setAttribute('aria-label', `${rm.screensOff ? 'Увімкнути' : 'Вимкнути'} ${many ? 'усі екрани' : 'екран'}`);
+}
+// вимкнути екрани; ще раз — увімкнути (ПК не каже, чи екран зараз світить, тож пульт пам'ятає, що натискали)
+$('#rmScreens').addEventListener('click', () => {
+  const b = $('#rmScreens');
+  const off = !rm.screensOff;
+  const many = !!$('#rmPower .rm-pw.mon');
+  buzz(); flash(b);
+  api('/api/action', { action: off ? 'screen_off' : 'screen_on' }).then(() => {
+    rm.screensOff = off;
+    rmScreensPaint();
+    toast(off ? `${many ? 'Екрани вимкнено' : 'Екран вимкнено'}. Натисни ще раз, щоб увімкнути`
+      : many ? 'Екрани увімкнено' : 'Екран увімкнено');
+    if (!off && rm.mons.some((m) => m.off)) setTimeout(() => refresh(false), 3000);
+  }).catch(fail);
+});
+function rmSleepRender() {
+  const b = $('#rmSleep');
+  b.classList.toggle('lit', !!deadline);
+  if (deadline) b.style.setProperty('--c', '#ffb547'); else b.style.removeProperty('--c');
+  const min = deadline ? Math.max(0, Math.round((deadline - Date.now()) / 60000)) : 0;
+  $('#rmSleepT').textContent = deadline ? `Сон · ${min} хв` : 'Сон ПК';
+  b.setAttribute('aria-label', deadline ? `Таймер сну: ПК засне через ${min} хв` : 'Таймер сну ПК');
+}
+$('#rmSleep').addEventListener('click', () => { buzz(); openDetail('sleep'); });
+
+// --- кільця яскравості
+const rmRings = () => rm.mons.slice(0, RING_COLORS.length);
+function rmOk(m) { return !!m && m.brightness !== null && m.brightness !== undefined && !m.off; }
+// розміри кілець у координатах 248×248: товщина, радіуси, діаметр кнопки в центрі
+function ringGeo(n) {
+  if (n <= 1) return { w: 24, r: [100], c: 140 };
+  if (n === 2) return { w: 20, r: [106, 80], c: 124 };
+  const w = Math.floor((54 - (n - 1) * 5) / n);
+  const r = [...Array(n)].map((_, i) => 117 - w / 2 - i * (w + 5));
+  return { w, r, c: Math.round(2 * (r[n - 1] - w / 2 - 5)) };
+}
+// які монітори змінюють кнопки 0…100: null — усі
+function rmTarget() {
+  const ring = rmRings();
+  if (rm.linked || ring.filter(rmOk).length < 2) return null;
+  return rmOk(ring[rm.active]) ? ring[rm.active].index : null;
+}
+
+function dialBuild() {
+  if (rm.drag) { rm.drag = null; $('#rmDial').classList.remove('drag'); }
+  const ring = rmRings();
+  const n = Math.max(1, ring.length);
+  const g = ringGeo(n);
+  let html = '<circle cx="124" cy="124" r="122" class="rm-face"/>';
+  g.r.forEach((r, i) => {
+    const m = ring[i];
+    const na = !!m && !rmOk(m) && !m.off;
+    html += `<circle cx="124" cy="124" r="${r}" class="rm-track${na ? ' na' : ''}" data-i="${i}" stroke-width="${g.w}"/>`
+      + `<circle cx="124" cy="124" r="${r}" class="rm-arc" data-i="${i}" stroke="${RING_COLORS[i]}" stroke-width="${g.w}"`
+      + ' transform="rotate(-90 124 124)"/>';
+    if (n > 1) {
+      html += `<circle cx="124" cy="${124 - r}" r="7.5" class="rm-face"/>`
+        + `<text x="124" y="${124 - r + 4}" class="rm-num" fill="${RING_COLORS[i]}">${i + 1}</text>`;
+    }
+    if (m) {
+      html += `<circle cx="124" cy="124" r="${r}" class="rm-hit" data-i="${i}" stroke-width="${g.w + 6}" tabindex="0"`
+        + ' role="slider" aria-valuemin="0" aria-valuemax="100"/>';
+    }
+  });
+  ringsSvg.innerHTML = html;
+  ringsSvg.querySelectorAll('.rm-hit').forEach((h) => h.setAttribute('aria-label', 'Яскравість: ' + ring[h.dataset.i].name));
+  $('#rmDial').style.setProperty('--cs', (g.c / 2.48).toFixed(2) + '%');
+}
+
+function dialPaint() {
+  const ring = rmRings();
+  const n = Math.max(1, ring.length);
+  const g = ringGeo(n);
+  ringsSvg.querySelectorAll('.rm-arc').forEach((arc) => {
+    const i = Number(arc.dataset.i), m = ring[i];
+    const C = 2 * Math.PI * g.r[i];
+    const v = m ? rm.vals[m.index] : undefined;
+    const shown = !!m && v !== undefined && v !== null && (rmOk(m) || !!m.off);
+    arc.setAttribute('stroke-dasharray', `${shown ? (C * v / 100).toFixed(1) : 0} ${C.toFixed(1)}`);
+    arc.style.visibility = shown ? '' : 'hidden';
+    arc.classList.toggle('off', !!m && !!m.off);
+  });
+  const tgt = rmTarget();
+  ringsSvg.querySelectorAll('.rm-track').forEach((t) => {
+    const m = ring[t.dataset.i];
+    t.classList.toggle('act', tgt !== null && !!m && m.index === tgt);
+  });
+  ringsSvg.querySelectorAll('.rm-hit').forEach((h) => {
+    const m = ring[h.dataset.i];
+    h.setAttribute('aria-valuenow', rmOk(m) ? rm.vals[m.index] : 0);
+    h.setAttribute('aria-disabled', rmOk(m) ? 'false' : 'true');
+  });
+
+  // центр: значення кольорами кілець; під ними «Разом/Окремо» (поки тягнеш — назва монітора)
+  const vals = $('#rmVals'), cap = $('#rmCap');
+  vals.className = 'rm-vals n' + n;
+  if (!ring.length) {
+    vals.replaceChildren(make('b', 'na', /^Читаю/.test(rm.note) ? '…' : '—'));
+    cap.replaceChildren(make('span', '', 'яскравість'));
+  } else {
+    vals.replaceChildren(...ring.map((m, i) => {
+      const b = make('b', rmOk(m) ? '' : 'na', rmOk(m) ? String(rm.vals[m.index]) : '—');
+      if (rmOk(m)) b.style.color = RING_COLORS[i];
+      if (n === 1 && rmOk(m)) b.append(make('small', '', '%'));
+      return b;
+    }));
+    if (rm.drag && n > 1) cap.replaceChildren(make('span', '', rm.linked ? 'усі монітори' : ring[rm.drag.i].name));
+    else if (n > 1) {
+      cap.innerHTML = rm.linked ? LINK_SVG : UNLINK_SVG;
+      cap.append(make('span', '', rm.linked ? 'Разом' : 'Окремо'));
+    } else cap.replaceChildren(make('span', '', ring[0].name));
+  }
+  $('#rmCenter').setAttribute('aria-label', ring.length > 1
+    ? `Кільця ${rm.linked ? 'разом' : 'окремо'}. Натисни, щоб ${rm.linked ? 'керувати кожним окремо' : 'керувати всіма разом'}`
+    : 'Монітори й сон: усе');
+
+  // кнопки 0…100: колір того кільця, яке вони змінять; світиться та, що збігається з яскравістю
+  const ok = ring.filter(rmOk);
+  const pres = $('#rmPresets');
+  pres.classList.toggle('off', !ok.length);
+  let tv = null, tint = '#f5a524';
+  if (tgt !== null) {
+    tv = rm.vals[tgt];
+    tint = RING_COLORS[ring.findIndex((m) => m.index === tgt)];
+  } else if (ok.length) {
+    if (ok.every((m) => rm.vals[m.index] === rm.vals[ok[0].index])) tv = rm.vals[ok[0].index];
+    tint = ok.length > 1 ? '#e9ebef' : RING_COLORS[ring.indexOf(ok[0])];
+  }
+  pres.style.setProperty('--c', tint);
+  pres.querySelectorAll('[data-b]').forEach((b) => b.classList.toggle('cur', tv !== null && tv !== undefined && Number(b.dataset.b) === tv));
+}
+
+function rmNote(text, isErr) {
+  rm.note = text || '';
+  const p = $('#rmMonNote');
+  p.textContent = rm.note;
+  p.className = 'rm-note' + (isErr ? ' err' : '');
+  p.hidden = !rm.note;
+}
+// новий список моніторів з ПК (його вже показують і вкладки)
+function dialRender(list, error) {
+  rm.mons = list.slice();
+  list.forEach((m) => { if (m.brightness !== null && m.brightness !== undefined) rm.vals[m.index] = m.brightness; });
+  const ring = rmRings();
+  if (rm.active >= ring.length) rm.active = 0;
+  const bad = list.filter((m) => !rmOk(m) && !m.off).map((m) => `«${m.name}»`);
+  rmNote(error || (!list.length ? 'Моніторів, яскравість яких можна змінити, не знайдено.'
+    : bad.length ? `${bad.join(', ')} ${bad.length > 1 ? 'не відповідають' : 'не відповідає'}: увімкни DDC/CI в меню самого монітора.`
+    : ''), !!error);
+  const sig = JSON.stringify(ring.map((m) => [m.index, m.name, rmOk(m), !!m.off]));
+  if (sig !== rm.sig) { rm.sig = sig; dialBuild(); }
+  dialPaint();
+}
+// моніторів немає: ПК не відповідає, ще читає яскравість тощо
+function dialNote(text, isErr) {
+  rm.mons = [];
+  rmNote(text, isErr);
+  if (rm.sig !== '[]') { rm.sig = '[]'; dialBuild(); }
+  dialPaint();
+}
+// показати нову яскравість на кільцях (index null — на всіх)
+function rmSetVals(index, v) {
+  rm.mons.forEach((m) => { if (rmOk(m) && (index === null || m.index === index)) rm.vals[m.index] = v; });
+  dialPaint();
+}
+// і на кільцях, і на повзунках у вкладках
+function monShow(index, v) {
+  rmSetVals(index, v);
+  const ok = rm.mons.filter(rmOk);
+  const avg = ok.length ? Math.round(ok.reduce((sum, m) => sum + rm.vals[m.index], 0) / ok.length) : null;
+  sliders.forEach((s) => s.set(s.index === null ? avg : rm.vals[s.index]));
+}
+function rmBright(m, v) {
+  const same = rm.linked ? rm.mons.filter(rmOk).every((x) => rm.vals[x.index] === v) : rm.vals[m.index] === v;
+  if (same) return;
+  const prev = rm.vals[m.index];
+  if (navigator.vibrate && prev !== undefined && Math.floor(v / 10) !== Math.floor(prev / 10)) navigator.vibrate(6);
+  const index = rm.linked ? null : m.index;
+  monShow(index, v);
+  brightSend(index, v);
+}
+
+// тягнеш по кільцю: значення — кут від верху за годинниковою стрілкою; через верх не перескакує
+// (тягнеш за 100 — лишається 100, поки палець не повернеться назад)
+function dialAngle(e) {
+  const box = ringsSvg.getBoundingClientRect();
+  const a = Math.atan2(e.clientX - box.left - box.width / 2, -(e.clientY - box.top - box.height / 2)) * 180 / Math.PI;
+  return a < 0 ? a + 360 : a;
+}
+// дотик лише по кільцях: сторінка гортається, якщо тягнути поза ними
+ringsSvg.addEventListener('touchstart', (e) => { if (e.target.closest('.rm-hit')) e.preventDefault(); }, { passive: false });
+ringsSvg.addEventListener('pointerdown', (e) => {
+  const hit = e.target.closest('.rm-hit');
+  if (!hit || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  const i = Number(hit.dataset.i);
+  const m = rmRings()[i];
+  if (!m) return;
+  if (!rmOk(m)) {
+    toast(m.off ? `«${m.name}» вимкнено: увімкни його кнопкою вгорі`
+      : `«${m.name}» не відповідає. Увімкни DDC/CI в меню самого монітора.`, true);
+    return;
+  }
+  e.preventDefault();
+  hit.focus({ preventScroll: true });
+  rm.active = i;
+  const a = dialAngle(e);
+  rm.drag = { i, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, a, raw: a };
+  try { hit.setPointerCapture(e.pointerId); } catch (err) { /* і без захоплення працює */ }
+  $('#rmDial').classList.add('drag');
+  dialPaint();
+});
+ringsSvg.addEventListener('pointermove', (e) => {
+  const d = rm.drag;
+  if (!d || e.pointerId !== d.id) return;
+  if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return;
+  d.moved = true;
+  const a = dialAngle(e);
+  let delta = a - d.a;
+  if (delta > 180) delta -= 360;
+  if (delta < -180) delta += 360;
+  d.a = a;
+  d.raw = Math.max(-180, Math.min(540, d.raw + delta));
+  const m = rmRings()[d.i];
+  if (m) rmBright(m, Math.round(Math.max(0, Math.min(360, d.raw)) / 3.6));
+});
+function dialEnd(e) {
+  const d = rm.drag;
+  if (!d || e.pointerId !== d.id) return;
+  const m = rmRings()[d.i];
+  if (!d.moved && e.type === 'pointerup' && m) rmBright(m, Math.round(d.a / 3.6));  // дотик — одразу це значення
+  rm.drag = null;
+  $('#rmDial').classList.remove('drag');
+  dialPaint();
+  setTimeout(flushMonitors, 1600);
+}
+ringsSvg.addEventListener('pointerup', dialEnd);
+ringsSvg.addEventListener('pointercancel', dialEnd);
+ringsSvg.addEventListener('keydown', (e) => {
+  const hit = e.target.closest('.rm-hit');
+  const step = { ArrowUp: 5, ArrowRight: 5, ArrowDown: -5, ArrowLeft: -5, PageUp: 10, PageDown: -10, Home: -100, End: 100 }[e.key];
+  if (!hit || !step) return;
+  e.preventDefault();
+  const i = Number(hit.dataset.i);
+  const m = rmRings()[i];
+  if (!rmOk(m)) return;
+  rm.active = i;
+  rmBright(m, Math.max(0, Math.min(100, rm.vals[m.index] + step)));
+  setTimeout(flushMonitors, 1600);
+});
+$('#rmCenter').addEventListener('click', () => {
+  buzz();
+  if (rmRings().length < 2) { openDetail('mon'); return; }
+  rm.linked = !rm.linked;
+  localStorage.setItem(LS_LINK, rm.linked ? '1' : '0');
+  dialPaint();
+  toast(rm.linked ? 'Кільця разом: тягнеш одне — змінюються всі монітори' : 'Кільця окремо: кожне — свій монітор');
+});
+$('#rmMonMore').addEventListener('click', () => { buzz(); openDetail('mon'); });
+$('#rmPresets').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-b]');
+  if (!b) return;
+  buzz(); flash(b);
+  const ok = rmRings().filter(rmOk);
+  if (!ok.length) { toast(rm.note || 'Немає моніторів, яскравість яких можна змінити', true); return; }
+  const v = Number(b.dataset.b);
+  const index = rmTarget();
+  monShow(index, v);
+  brightSend(index, v);
+});
+
+// --- лампа: кольори й сцени стрічкою, внизу — увімкнути, яскравість, таймер
+const near = (a, b, d = 2) => a !== null && a !== undefined && Math.abs(a - b) <= d;
+function rmLampCur() {
+  if (!lamps || !lamps.length) return null;
+  return lamps.find((l) => l.id === localStorage.getItem(LS_LAMPSEL)) || lamps[0];
+}
+function rmChip(name, bg, match, pick) {
+  const b = make('button', 'rm-chip');
+  const dot = make('i');
+  dot.style.setProperty('--sc', bg);
+  b.append(dot, make('small', '', LAMP_SHORT[name] || name));
+  b.setAttribute('aria-label', name);
+  b.addEventListener('click', () => {
+    const l = rmLampCur();
+    if (!l) return;
+    buzz();
+    pick(l);
+  });
+  b.match = match;
+  return b;
+}
+function rmStripBuild(l) {
+  const groups = [];
+  if (l.has_temp) {
+    groups.push(WHITE_PRESETS.map(([text, t, br]) => {
+      const shade = `rgba(0,0,0,${((100 - br) / 100 * 0.55).toFixed(2)})`;
+      return rmChip(text, `linear-gradient(${shade}, ${shade}), ${lampGlow({ mode: 'white', temp: t })}`,
+        (x) => x.mode === 'white' && near(x.temp, t) && near(x.brightness, br),
+        (cur) => { lampState({ ...cur, on: true, mode: 'white', temp: t, brightness: br }, true); lampSend(cur.id, { temp: t, brightness: br }); });
+    }));
+  }
+  if (l.has_colour) {
+    groups.push(SWATCHES.map(([text, h]) => rmChip(text, `hsl(${h} 100% 50%)`,
+      (x) => x.mode === 'colour' && near(x.hue, h, 3) && x.sat >= 95,
+      (cur) => { lampState({ ...cur, on: true, mode: 'colour', hue: h, sat: 100 }, true); lampSend(cur.id, { hue: h, sat: 100 }); })));
+  }
+  const calm = CALM_SCENES.filter((sc) => (sc.hue !== undefined ? l.has_colour : l.has_temp)).map((sc) => {
+    const colour = sc.hue !== undefined;
+    return rmChip(sc.name, sceneBg(sc),
+      (x) => (colour ? x.mode === 'colour' && near(x.hue, sc.hue, 3) && near(x.sat, sc.sat, 3)
+        : x.mode === 'white' && near(x.temp, sc.temp)) && near(x.brightness, sc.brightness),
+      (cur) => {
+        const patch = colour ? { hue: sc.hue, sat: sc.sat, brightness: sc.brightness } : { temp: sc.temp, brightness: sc.brightness };
+        lampState({ ...cur, on: true, mode: colour ? 'colour' : 'white', ...patch }, true);
+        lampSend(cur.id, patch);
+        toast(`«${sc.name}»`);
+      });
+  });
+  const live = (l.has_scene ? LIVE_SCENES : []).map((sc) => rmChip(sc.name,
+    `conic-gradient(${[...sc.colors, sc.colors[0]].map(([h, s2, v]) => `hsl(${h} ${s2}% ${30 + v * 0.25}%)`).join(', ')})`,
+    (x) => liveScene(x) === sc,
+    (cur) => {
+      lampState({ ...cur, on: true, mode: 'scene', scene: { num: sc.num, colors: sc.colors } }, true);
+      lampSend(cur.id, { scene: { num: sc.num, mode: sc.mode, speed: sc.speed, colors: sc.colors } });
+      toast(`«${sc.name}»`);
+    }));
+  if (calm.length || live.length) groups.push([...calm, ...live]);
+  const items = [];
+  groups.forEach((g, i) => { if (i) items.push(make('span', 'rm-sep')); items.push(...g); });
+  $('#rmStrip').replaceChildren(...items);
+}
+function rmLamp() {
+  const l = rmLampCur();
+  const ctl = $('#rmLampCtl'), empty = $('#rmLampEmpty');
+  $('#rmLampNext').hidden = !(lamps && lamps.length > 1);
+  $('#rmLampMore').hidden = !lamps;
+  if (!l) {
+    ctl.hidden = true;
+    empty.hidden = false;
+    $('#rmLampNameT').textContent = 'Лампа';
+    $('#rmLampSt').textContent = '';
+    const canAdd = !!lamps && !!current();
+    $('#rmLampMsg').textContent = canAdd
+      ? 'Пульт керує й розумною лампою LEDVANCE SMART+ (Wi-Fi): світло, колір, сцени, таймер.' : $('#lampNote').textContent;
+    $('#rmLampSetup').hidden = !canAdd;
+    rm.strip = '';
+    return;
+  }
+  ctl.hidden = false;
+  empty.hidden = true;
+  $('#rmLampNameT').textContent = l.name || 'Лампа';
+  const st = $('#rmLampSt');
+  st.textContent = lampStatus(l);
+  st.className = 'rm-lamp-st' + (l.online === false ? ' err' : '');
+  ctl.classList.toggle('rm-dis', l.online === false);
+  ctl.style.setProperty('--glow', lampGlow(l));
+  const pow = $('#rmLampPow');
+  pow.classList.toggle('on', !!l.on && l.online !== false);
+  pow.setAttribute('aria-label', l.on ? 'Вимкнути лампу' : 'Увімкнути лампу');
+  const br = $('#rmLampBr');
+  if (!br.dataset.held && l.brightness !== null && l.brightness !== undefined) {
+    br.value = l.brightness;
+    br.style.setProperty('--v', ((l.brightness - 1) * 100 / 99) + '%');
+    $('#rmLampBrT').textContent = `Яскравість лампи · ${l.brightness}%`;
+  }
+  const end = timerEnd(l);
+  const tm = $('#rmLampTm');
+  tm.hidden = !l.has_timer && !Array.isArray(l.schedule);
+  tm.classList.toggle('lit', !!end);
+  tm.setAttribute('aria-label', end ? `Таймер лампи: ${l.fading ? 'згасне' : 'вимкнеться'} о ${end}` : 'Таймер і графік лампи');
+  const key = [l.id, l.has_temp, l.has_colour, l.has_scene].join('|');
+  if (key !== rm.strip) { rm.strip = key; rmStripBuild(l); }
+  let marked = false;
+  $('#rmStrip').querySelectorAll('.rm-chip').forEach((c) => {
+    const hit = !marked && !!l.on && c.match(l);
+    if (hit) marked = true;
+    c.classList.toggle('cur', hit);
+  });
+}
+// панель лампи; parts — куди одразу прогорнути (перший видимий з них)
+function rmLampDetail(parts) {
+  const l = rmLampCur();
+  const view = l && lampViews[l.id];
+  let focus = view && lamps.length > 1 ? view.el : null;
+  if (view && parts) {
+    const el = parts.map((p) => view.el.querySelector(p)).find((x) => x && !x.hidden);
+    if (el) {
+      focus = el;
+      if (el.tagName === 'DETAILS') el.open = true;
+    }
+  }
+  openDetail('lamp', focus);
+}
+$('#rmLampName').addEventListener('click', () => {
+  buzz();
+  if (lamps && lamps.length > 1) {  // кілька ламп — перемикаємо, якою керує пульт
+    const next = lamps[(lamps.indexOf(rmLampCur()) + 1) % lamps.length];
+    localStorage.setItem(LS_LAMPSEL, next.id);
+    rmLamp();
+    toast(`Лампа «${next.name}»`);
+    return;
+  }
+  rmLampDetail();
+});
+$('#rmLampMore').addEventListener('click', () => { buzz(); rmLampDetail(); });
+$('#rmLampTm').addEventListener('click', () => { buzz(); rmLampDetail(['.lamp-timer', '.lamp-sched']); });
+$('#rmLampSetup').addEventListener('click', () => { buzz(); openDetail('lamp'); });
+$('#rmLampPow').addEventListener('click', () => {
+  const l = rmLampCur();
+  if (!l) return;
+  buzz();
+  const on = !l.on;
+  lampState({ ...l, on, ...(on ? {} : { timer_left: null, fading: false }) }, true);
+  lampSend(l.id, { on });
+});
+{
+  const br = $('#rmLampBr');
+  br.addEventListener('pointerdown', () => { br.dataset.held = '1'; });
+  ['pointerup', 'pointercancel'].forEach((ev) => br.addEventListener(ev, () => setTimeout(() => { br.dataset.held = ''; }, 400)));
+  br.addEventListener('change', () => { br.dataset.held = ''; });
+  br.addEventListener('input', () => {
+    const l = rmLampCur();
+    if (!l) return;
+    const v = Number(br.value);
+    br.style.setProperty('--v', ((v - 1) * 100 / 99) + '%');
+    $('#rmLampBrT').textContent = `Яскравість лампи · ${v}%`;
+    lampSend(l.id, { brightness: v });
+  });
+}
+
+dialBuild();
+dialPaint();
+rmPowerRender([]);
+rmSleepRender();
+rmLamp();
+applyView(localStorage.getItem(LS_VIEW));
+
 async function ping() {
   if (!current() || document.hidden) return;
   try { setTimer((await api('/api/ping')).sleep_in); } catch (e) { return; /* статус уже оновлено */ }
@@ -2410,16 +3291,16 @@ async function ping() {
 }
 
 if (APP) {
-  $('#volHint').hidden = !volumeKeysWanted();
+  $('#volHint').hidden = $('#rmVolHint').hidden = !volumeKeysWanted();
   $('#volKeysRow').hidden = false;
   $('#volKeys').checked = volumeKeysWanted();
   $('#volKeys').addEventListener('change', (e) => {
     localStorage.setItem(LS_VOLKEYS, e.target.checked ? 'on' : 'off');
-    $('#volHint').hidden = !e.target.checked;
+    $('#volHint').hidden = $('#rmVolHint').hidden = !e.target.checked;
     syncVolumeKeys();
   });
   $('#scanBtn').hidden = false;
-  $('#shareHint').hidden = false;
+  $('#shareHint').hidden = $('#rmShareHint').hidden = false;
   $('#addHint').textContent = 'Пульт попросить комп’ютер показати QR-код на екрані, а ти наведи на нього камеру. '
     + `Якщо сторінка з QR-кодом не відкрилась сама: ${HOW_QR}.`;
 }
