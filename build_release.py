@@ -37,7 +37,7 @@ LINUX_FILES = [
 ]
 
 sys.path.insert(0, str(HERE))
-from controls import VERSION, version_code  # noqa: E402
+from controls import UPDATE_REPO, VERSION, version_code  # noqa: E402
 
 
 def notes(version: str) -> str:
@@ -96,11 +96,20 @@ def main() -> int:
         },
     }
     (OUT / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), "utf-8")
+    readme = f"https://github.com/{UPDATE_REPO}#"
     (OUT / "notes.md").write_text(
-        f"{text}\n\n---\n**Як встановити вперше.** Windows: завантаж `PultPC-Windows.zip`, розпакуй і двічі "
-        "клацни «Пульт ПК». Linux: див. README. Android: застосунок пропонує сам пульт у браузері телефона.\n\n"
-        "**Як оновити.** Нічого завантажувати не треба: пульт сам знайде цю версію, натисни «Оновити» "
-        "на телефоні або на ПК (Пуск → «Пульт ПК»).\n", "utf-8")
+        f"{text}\n\n---\n**Як встановити вперше.**\n"
+        "- Windows: завантаж `PultPC-Windows.zip`, розпакуй і двічі клацни «Пульт ПК».\n"
+        "- Linux: завантаж `PultPC-Linux.zip` і розпакуй у домашню теку (вийде `~/pc-remote`). У цій теці відкрий "
+        "термінал, запусти `./install-linux.sh`, а потім `./start.sh`: відкриється сторінка з QR-кодом. "
+        f"[Докладніше]({readme}linux-debianubuntu-gnome)\n"
+        "- Android: застосунок пропонує сам пульт у браузері телефона.\n\n"
+        "**Як оновити.** Нічого завантажувати не треба: пульт сам знайде цю версію. Натисни «Оновити» на телефоні "
+        "(стрілка вгорі → «Перевірити оновлення») або на ПК: Windows — Пуск → «Пульт ПК»; "
+        "Linux — `./start.sh` чи <http://127.0.0.1:8765/connect>.\n\n"
+        "Linux вручну (пульт з git — `git pull`): розпакуй `PultPC-Linux.zip` туди ж, де лежить `pc-remote`, "
+        "і заміни файли (ключ і налаштування в `config.json` лишаться), а тоді перезапусти пульт: "
+        f"`systemctl --user restart pc-remote` або знову `./start.sh`. [Докладніше]({readme}оновлення)\n", "utf-8")
     for f in sorted(OUT.iterdir()):
         print(f"{f.name:22} {f.stat().st_size / 1e6:6.2f} МБ")
     print(f"Готово: версія {VERSION} у {OUT}")

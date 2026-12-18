@@ -119,22 +119,81 @@ def save_config_value(name: str, value) -> None:
         os.replace(tmp, CONFIG_PATH)
 
 
-def lan_ips() -> list[str]:
-    """IP-адреси ПК у локальній мережі; перша — та, через яку йде основний маршрут."""
-    ips: list[str] = []
+# Інтерфейси Linux, до яких телефон з Wi-Fi не дістанеться: контейнери, віртуалки, VPN.
+NOT_LAN = ("docker", "br-", "veth", "virbr", "lxcbr", "lxdbr", "incusbr", "cni", "podman", "flannel", "vnet",
+           "tun", "tap", "wg", "tailscale", "zt", "nordlynx", "proton", "mullvad", "ppp", "vboxnet", "vmnet")
+SYS_NET = Path("/sys/class/net")
+
+
+def route_ip() -> str | None:
+    """Адреса, з якої ПК пішов би в мережу (зазвичай Wi-Fi чи кабель, але з VPN — адреса VPN)."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("10.255.255.255", 1))  # пакети не надсилаються, лише вибір інтерфейсу
-            ips.append(s.getsockname()[0])
+            return s.getsockname()[0]
     except OSError:
-        pass
+        return None
+
+
+def linux_ifaces() -> list[tuple[str, str]]:
+    """(інтерфейс, IPv4) для ввімкнених інтерфейсів Linux, без loopback."""
+    import fcntl
+    import struct
+
+    found = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for _, name in socket.if_nameindex():
+            req = struct.pack("256s", name.encode()[:15])
+            try:
+                flags = struct.unpack("H", fcntl.ioctl(s.fileno(), 0x8913, req)[16:18])[0]  # SIOCGIFFLAGS
+                if flags & 0x8 or flags & 0x41 != 0x41:  # loopback, або не IFF_UP і IFF_RUNNING
+                    continue
+                found.append((name, socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, req)[20:24])))  # SIOCGIFADDR
+            except OSError:
+                continue  # без IPv4
+    return found
+
+
+def home_rank(ip: str) -> int:
+    """Домашні роутери роздають 192.168.x.x, VPN і контейнери частіше беруть 10.x і 172.16–31.x."""
+    a, b = (int(x) for x in ip.split(".")[:2])
+    if a == 192 and b == 168:
+        return 0
+    if a == 10:
+        return 1
+    if a == 172 and 16 <= b <= 31:
+        return 2
+    return 3
+
+
+def lan_ips() -> list[str]:
+    """IP-адреси ПК у локальній мережі; перша — та, яку найпевніше бачить телефон (вона й у QR-коді).
+
+    Основний маршрут не завжди веде в домашню мережу: з увімкненим VPN він іде через VPN, і телефон
+    за такою адресою ПК не знайде. Тож на Linux спершу справжні мережеві карти (Wi-Fi, кабель),
+    потім інші інтерфейси (міст для віртуалок теж буває домашньою мережею), а VPN і контейнери — в кінці.
+    """
+    route = route_ip()
+    tiers: dict[str, int] = {}
+    if sys.platform.startswith("linux"):
+        try:
+            for name, ip in linux_ifaces():
+                physical = (SYS_NET / name / "device").exists()
+                tiers.setdefault(ip, 2 if name.startswith(NOT_LAN) else 0 if physical else 1)
+        except OSError:
+            pass
+    if route and route not in tiers:
+        tiers[route] = 0 if not tiers else 2
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if ip not in ips and not ip.startswith(("127.", "169.254.")):
-                ips.append(ip)
+            tiers.setdefault(info[4][0], 0 if os.name == "nt" else 1)
     except OSError:
         pass
+    ips = [ip for ip in tiers if not ip.startswith(("127.", "169.254.", "0."))]
+    if os.name == "nt":  # як і раніше: спершу основний маршрут
+        ips.sort(key=lambda ip: ip != route)
+    else:
+        ips.sort(key=lambda ip: (tiers[ip], ip != route, home_rank(ip)))
     return ips or ["127.0.0.1"]
 
 
@@ -877,15 +936,23 @@ def page_mode() -> tuple[bool, bool]:
 
 def connect_page(app: App) -> str:
     urls = app.urls()
-    main_url = urls[0]
-    svg = qr_svg(main_url)
+    svgs = [qr_svg(u) for u in urls]
     qr_block = (
-        f'<div class="qr">{svg}</div>' if svg
+        '<div class="qr">' + "".join(f'<div data-qr="{i}"{" hidden" if i else ""}>{svg}</div>'
+                                     for i, svg in enumerate(svgs)) + '</div>' if svgs[0]
         else '<p class="warn">QR-код не намалювався: не встановлено пакет qrcode. '
              'Набери на телефоні посилання, що нижче, вручну.</p>'
     )
     windows, installed = page_mode()
-    addresses = "".join(f"<code>{escape(u)}</code>" for u in urls)
+    if len(urls) > 1 and svgs[0]:
+        addresses = ("Адреси цього ПК (натисни іншу, і QR-код зміниться):<br>"
+                     + "".join(f'<button type="button" class="addr{" on" if not i else ""}" data-pick="{i}">'
+                               f'{escape(urlparse(u).hostname)}</button>' for i, u in enumerate(urls)))
+    else:
+        hosts = ", ".join(f"<b>{escape(urlparse(u).hostname)}</b>" for u in urls)
+        addresses = f"Адреса в QR-коді: {hosts}" if svgs[0] else f"Адреси цього ПК: {hosts}"
+    links = "".join(f'<code data-link="{i}"{" hidden" if i and svgs[0] else ""}>{escape(u)}</code>'
+                    for i, u in enumerate(urls))
     firewall = (
         '<li>Брандмауер Windows міг заблокувати пульт. '
         '<button type="button" data-open="firewall">Дозволити пульт у брандмауері</button> '
@@ -919,7 +986,7 @@ h1{{font-size:28px;margin:0}} h1 span{{color:#4ade80}}
 .card{{display:flex;gap:26px;align-items:center;background:#171a21;border:1px solid #262b36;border-radius:22px;
 padding:22px;margin:22px 0 16px;text-align:left}}
 .qr{{flex:none;background:#fff;border-radius:16px;padding:10px;width:250px;height:250px}}
-.qr svg{{width:100%;height:100%;display:block}}
+.qr>div,.qr svg{{width:100%;height:100%;display:block}}
 .steps{{margin:0;padding-left:22px;color:#cfd3dc}} .steps li{{margin:0 0 12px}} .steps b{{color:#fff}}
 .status{{display:inline-flex;align-items:center;gap:10px;padding:10px 18px;border-radius:999px;font-weight:600;
 background:#2a2412;color:#ffcf6b}}
@@ -944,6 +1011,8 @@ code{{display:inline-block;background:#0e1014;padding:4px 8px;border-radius:8px;
 margin:4px 6px 0 0}}
 .muted,.foot{{color:#8b92a3;font-size:14px}} .block{{display:block}} .foot{{margin-top:22px}} .foot p{{margin:6px 0}} .foot b{{color:#cfd3dc}}
 .warn{{color:#ffb547}} [hidden]{{display:none!important}}
+button.addr{{background:#0e1014;color:#ffb547;font-family:ui-monospace,monospace;font-weight:500;margin:4px 6px 0 0}}
+button.addr.on{{background:#ffb547;color:#0e1014}}
 @media (max-width:560px){{.card{{flex-direction:column;text-align:left}}}}
 </style></head><body><main>
 <h1>Пульт ПК працює <span>✓</span></h1>
@@ -968,9 +1037,12 @@ margin:4px 6px 0 0}}
 <div id="upd" class="upd" hidden></div>
 <details id="help"><summary>Телефон не підключається?</summary><ul>
 <li>Телефон має бути в <b>тій самій Wi-Fi мережі</b>, що й комп'ютер: не мобільний інтернет і не гостьова мережа.</li>
-<li>Вимкни VPN на телефоні, якщо він є.</li>
+<li>Вимкни VPN на телефоні, якщо він є. Якщо VPN увімкнено на ПК, дозволь у ньому локальну мережу (LAN)
+або вимкни його на час підключення.</li>
+<li>{addresses}<span class="muted block">Телефон довго відкриває посилання, а тоді пише про час очікування? Значить, він
+не бачить ПК за цією адресою: спробуй іншу або перевір, чи телефон у тій самій мережі.</span></li>
 {firewall}
-<li>Або набери адресу в браузері телефону вручну:<br>{addresses}</li>
+<li>Або набери посилання в браузері телефону вручну:<br>{links}</li>
 </ul><p id="openMsg" class="muted" hidden></p></details>
 <div class="foot">{foot}
 <p>Версія {VERSION} · <button type="button" class="link" data-upd="check">Перевірити оновлення</button>
@@ -1047,7 +1119,13 @@ async function poll() {{
     else setStatus('bad', P.stopped);
   }}
 }}
+function pick(i) {{
+  for (const e of document.querySelectorAll('[data-qr],[data-link]')) e.hidden = (e.dataset.qr ?? e.dataset.link) !== i;
+  for (const e of document.querySelectorAll('button[data-pick]')) e.classList.toggle('on', e.dataset.pick === i);
+}}
 document.addEventListener('click', async ev => {{
+  const a = ev.target.closest('button[data-pick]');
+  if (a) return pick(a.dataset.pick);
   const u = ev.target.closest('button[data-upd]');
   if (u) return updateAction(u);
   const b = ev.target.closest('button[data-open]');
