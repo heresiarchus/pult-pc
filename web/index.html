@@ -2069,6 +2069,7 @@ async function refresh(allowSwitch) {
     lastState = s;
     renderUpdate();
     renderHeader();
+    if (pageUpdate(s)) updatePage(pc, false);  // ПК оновили деінде: пульт у застосунку теж підтягнеться
   } catch (e) {
     if (seq !== refreshSeq) return;
     lastState = null;
@@ -2528,10 +2529,22 @@ async function offerMerge() {
   box.hidden = false;
 }
 
-// ---------- оновлення: пульт на ПК бере нову версію з GitHub, а застосунок — у свого ПК
+// ---------- оновлення: пульт на ПК бере нову версію з GitHub, а застосунок — у свого ПК.
+// Сторінку пульта застосунок бере в ПК сам, без перевстановлення (перевіривши підпис), тож усе оновлюється
+// одним «Оновити»: ПК, а за ним одразу й пульт у застосунку. Новий APK потрібен, лише коли застарів сам
+// застосунок (ПК каже це в app_needed) — тоді після ПК одразу починається й оновлення застосунку.
 const APP_CODE = (() => {
   try { return APP && APP.appVersion ? Number(APP.appVersion()) || 0 : 0; } catch (e) { return 0; }
 })();
+const PAGE_CODE = (() => {  // версія цієї сторінки в застосунку: вшитої чи вже взятої у ПК
+  try { return APP && APP.pageVersion ? Number(APP.pageVersion()) || APP_CODE : APP_CODE; } catch (e) { return APP_CODE; }
+})();
+const SS_PAGE = 'pcremote.page';  // яку сторінку щойно взяли в ПК (щоб після перезавантаження сказати «оновлено»)
+let pageRun = null;    // {code, now} — сторінка завантажується з ПК
+let pageReady = 0;     // нову сторінку збережено: покажемо, щойно пульт не в роботі
+let pageFailed = 0;    // сторінка цієї версії не стала (не пройшла перевірку) — пропонуємо оновити застосунок
+const pageErrors = {};  // версія сторінки → скільки разів не вдалося її завантажити (мережа)
+let pageTouch = Date.now();  // коли востаннє торкалися пульта
 const LS_LATER = 'pcremote.later';  // яку пропозицію оновитися відклали («Пізніше»)
 let lastState = null;  // останній /api/state поточного ПК
 let updateRun = null;  // текст, поки йде оновлення
@@ -2542,7 +2555,15 @@ function codeToVersion(code) {
   return (v[2] ? v : v.slice(0, 2)).join('.');
 }
 function appUpdate(s) {  // новіша версія застосунку, яку роздає ПК (лише в застосунку, що вміє оновлюватися)
-  return !!(APP && APP.updateApp && s && s.apk_code && s.apk_code > APP_CODE);
+  if (!(APP && APP.updateApp && s && s.apk_code && s.apk_code > APP_CODE)) return false;
+  // нову сторінку застосунок візьме в ПК сам: перевстановлювати його треба, лише коли він застарів
+  return !(pageCan(s) && s.page_code !== pageFailed);
+}
+function pageCan(s) {  // цей застосунок може брати сторінку в цього ПК
+  return !!(APP && APP.updatePage && s && s.page_code && s.app_needed && APP_CODE >= s.app_needed);
+}
+function pageUpdate(s) {  // ПК має новішу сторінку пульта, ніж показує застосунок
+  return pageCan(s) && s.page_code > PAGE_CODE && s.page_code !== pageFailed;
 }
 function make(tag, cls, text) {
   const e = document.createElement(tag);
@@ -2587,6 +2608,11 @@ function renderUpdate() {
     if (u.state === 'error' && u.error) items.push(make('p', 'note err', u.error));
     if (u.can_install) actions.append(actionButton(u.state === 'error' ? 'Спробувати ще раз' : 'Оновити', () => updatePc(pc, u.latest)));
     else if (u.manual) items.push(make('p', 'note', u.manual));
+    if (APP && u.can_install && typeof u.app_needed === 'number') {
+      items.push(make('p', 'note', u.app_needed > APP_CODE
+        ? 'Після ПК одразу оновиться й застосунок: Android спитає «Оновити?».'
+        : 'Разом із ПК оновиться й пульт у застосунку — нічого більше натискати не треба.'));
+    }
     actions.append(actionButton('Пізніше', () => { localStorage.setItem(LS_LATER, `${pc.id}:${u.latest}`); renderUpdate(); }, true));
   } else {
     items.push(make('p', '', `Є нова версія застосунку: ${codeToVersion(s.apk_code)} (зараз ${codeToVersion(APP_CODE)}).`));
@@ -2607,7 +2633,10 @@ function renderVersions() {
   if (pc && s && s.version) {
     lines.push(`Пульт на «${label(pc)}»: ${s.version}` + (s.update && s.update.available ? ` · є ${s.update.latest}` : ''));
   }
-  if (APP_CODE) lines.push(`Застосунок: ${codeToVersion(APP_CODE)}` + (appUpdate(s) ? ` · є ${codeToVersion(s.apk_code)}` : ''));
+  if (APP_CODE) {
+    lines.push(`Застосунок: ${codeToVersion(APP_CODE)}` + (PAGE_CODE > APP_CODE ? `, пульт ${codeToVersion(PAGE_CODE)}` : '')
+      + (appUpdate(s) ? ` · є ${codeToVersion(s.apk_code)}` : ''));
+  }
   const items = lines.map((l) => make('p', '', l));
   if (pc && s && s.update) {
     const b = make('button', 'link-btn', 'Перевірити оновлення');
@@ -2633,6 +2662,9 @@ async function checkUpdates(busy) {
       closeSheet();
       renderUpdate();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (pageUpdate(lastState)) {
+      closeSheet();
+      updatePage(pc, true);
     } else {
       toast('Уже встановлено останню версію ✓');
     }
@@ -2672,12 +2704,71 @@ async function updatePc(pc, target) {
     updateRun = null;
     toast(`Пульт на «${label(pc)}» оновлено до ${target} ✓`);
     if (!APP) { setTimeout(() => location.reload(), 1200); return; }  // у браузері — нова сторінка пульта
+    // у застосунку телефон одразу наздоганяє ПК: нова сторінка пульта з ПК, а якщо застарів сам застосунок — він
+    await refresh(false);
+    const now = current();
+    if (now && now.id === pc.id && lastState) {
+      if (appUpdate(lastState)) { updateApp(now); return; }
+      if (pageUpdate(lastState)) { updatePage(now, true); return; }
+    }
+    return;
   } catch (e) {
     updateRun = null;
     toast(e.message, true);
   }
   refresh(false);
 }
+
+// Нова сторінка пульта з ПК. now — людина чекає (натиснула «Оновити»): показати одразу.
+// Інакше (ПК оновили деінде) сторінка тихо збережеться й покажеться, щойно пульт згорнуть чи він постоїть без діла.
+function updatePage(pc, now) {
+  const wait = () => { updateRun = 'Оновлюю пульт у застосунку…'; renderUpdate(); };
+  if (pageReady) { if (now) reloadPage(); return; }
+  if (pageRun) { if (now && !pageRun.now) { pageRun.now = true; wait(); } return; }
+  if (!lastState || !lastState.page_code) return;
+  pageRun = { code: lastState.page_code, now: !!now };
+  if (now) wait();
+  try {
+    APP.updatePage(`${pc.base}/api/page`, pc.key);
+  } catch (e) {
+    window.__pultPage('error', 'Не вдалося оновити пульт у застосунку');
+  }
+}
+window.__pultPage = (state, detail) => {
+  const run = pageRun || { code: 0, now: false };
+  pageRun = null;
+  if (run.now) updateRun = null;
+  if (state === 'saved') {
+    pageReady = Number(detail) || run.code;
+    if (run.now) reloadPage();
+    return;
+  }
+  // підпис не збігся чи кілька разів не вдалося завантажити — далі пропонуємо оновити застосунок (якщо ПК його роздає);
+  // інакше спробуємо ще раз за наступного оновлення стану
+  pageErrors[run.code] = (pageErrors[run.code] || 0) + 1;
+  if (state === 'bad' || pageErrors[run.code] >= 3) pageFailed = run.code;
+  if (run.now) toast(`Пульт у застосунку не оновився: ${detail || 'помилка'}`, true);
+  renderUpdate();
+};
+function reloadPage() {
+  sessionStorage.setItem(SS_PAGE, String(pageReady));
+  location.replace(location.pathname + '?t=' + Date.now());  // без #merge: ПК вже додано
+}
+function pageQuiet() {  // пульт зараз не в роботі: перезавантаження нікому не заважатиме
+  const el = document.activeElement;
+  return !updateRun && !rm.drag && $('#sheet').hidden && $('#dsheet').hidden && $('#scan').hidden
+    && !(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && Date.now() - pageTouch > 8000;
+}
+['pointerdown', 'keydown'].forEach((type) => document.addEventListener(type, () => { pageTouch = Date.now(); }, true));
+document.addEventListener('visibilitychange', () => { if (pageReady && document.hidden) reloadPage(); });
+setInterval(() => { if (pageReady && (document.hidden || pageQuiet())) reloadPage(); }, 2000);
+(() => {  // щойно показали сторінку, взяту в ПК
+  const want = Number(sessionStorage.getItem(SS_PAGE)) || 0;
+  if (!want) return;
+  sessionStorage.removeItem(SS_PAGE);
+  if (PAGE_CODE >= want) setTimeout(() => toast(`Пульт оновлено до ${codeToVersion(PAGE_CODE)} ✓`), 400);
+  else pageFailed = want;  // збережена сторінка чомусь не показалась — не перезавантажуємо по колу
+})();
 
 function updateApp(pc) {
   if (updateRun) return;

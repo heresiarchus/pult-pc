@@ -58,7 +58,9 @@ jobs:
         if: steps.ver.outputs.new == 'true'
         env:
           PULT_KEYSTORE_PASSWORD: ${{ secrets.PULT_KEYSTORE_PASSWORD }}
-        run: python build_android.py
+        run: |
+          python -m pip install --quiet cryptography
+          python build_android.py
 
       - name: Збірка для Windows
         if: steps.ver.outputs.new == 'true'

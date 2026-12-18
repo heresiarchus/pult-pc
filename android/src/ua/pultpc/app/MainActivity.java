@@ -42,6 +42,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -56,6 +57,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * - кнопки гучності телефона керують гучністю ПК, поки ПК на зв'язку;
  * - ПК, з якого завантажено застосунок, уже вшитий у APK (ApkPayload) — сканувати нічого не треба;
  * - оновлюється одним натисканням: новий APK бере у свого ПК (SelfUpdate);
+ * - нову сторінку пульта бере у свого ПК без перевстановлення, перевіривши підпис (PageUpdate);
  * - новий ПК додається камерою: сторінка сама зчитує його QR-код (камеру даємо лише їй).
  */
 public class MainActivity extends Activity {
@@ -74,6 +76,7 @@ public class MainActivity extends Activity {
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private WebView web;
     private SelfUpdate update;
+    private volatile PageUpdate page;
     private volatile boolean volumeKeys;
     private long lastVolume;
     private PermissionRequest pendingCamera; // сторінка просить камеру, а Android ще питає дозволу
@@ -103,6 +106,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         update = new SelfUpdate(this, pool, this::postUpdate);
+        page = new PageUpdate(this, update.installedVersion());
 
         JSONArray pcs = new JSONArray();
         append(pcs, injectedPcs());
@@ -425,8 +429,14 @@ public class MainActivity extends Activity {
             }
             try {
                 String mime = mime(path);
-                WebResourceResponse r = new WebResourceResponse(mime, mime.startsWith("text/") ? "utf-8" : null,
-                        getAssets().open("web" + path));
+                InputStream in = null;
+                if (path.equals("/index.html") && page != null) {
+                    in = page.open(); // новіша сторінка, взята у ПК (PageUpdate), або null — тоді вшита
+                }
+                if (in == null) {
+                    in = getAssets().open("web" + path);
+                }
+                WebResourceResponse r = new WebResourceResponse(mime, mime.startsWith("text/") ? "utf-8" : null, in);
                 r.setResponseHeaders(Collections.singletonMap("Cache-Control", "no-cache"));
                 return r;
             } catch (IOException e) {
@@ -593,6 +603,39 @@ public class MainActivity extends Activity {
         public void updateApp(final String url) {
             runOnUiThread(() -> update.start(url));
         }
+
+        /** Версія сторінки, яку зараз показує застосунок (вшитої чи взятої у ПК). */
+        @JavascriptInterface
+        public int pageVersion() {
+            return (int) page.code();
+        }
+
+        /**
+         * Взяти нову сторінку пульта у ПК: url — http://ПК/api/page. Відповідь — __pultPage("saved", код)
+         * (сторінка збережена, покаже її наступне завантаження), __pultPage("bad", текст) (сторінка не пройшла
+         * перевірку підпису) або __pultPage("error", текст) (не вдалося завантажити: можна спробувати ще).
+         */
+        @JavascriptInterface
+        public void updatePage(final String url, final String key) {
+            pool.execute(() -> {
+                try {
+                    postPage("saved", String.valueOf(page.download(url, key)));
+                } catch (GeneralSecurityException e) {
+                    postPage("bad", String.valueOf(e.getMessage()));
+                } catch (Exception e) {
+                    postPage("error", String.valueOf(e.getMessage()));
+                }
+            });
+        }
+    }
+
+    private void postPage(String state, String detail) {
+        final String js = "window.__pultPage && __pultPage(" + JSONObject.quote(state) + "," + JSONObject.quote(detail) + ")";
+        runOnUiThread(() -> {
+            if (!isDestroyed()) {
+                web.evaluateJavascript(js, null);
+            }
+        });
     }
 
     private void postUpdate(String state, String detail) {

@@ -14,7 +14,13 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-VERSION = "2.9"
+VERSION = "2.9.1"
+
+# Найстаріший застосунок для Android, з яким працює сторінка пульта цієї версії (web/index.html).
+# Нову сторінку застосунок бере у свого ПК сам, без перевстановлення (android/…/PageUpdate.java), тож новий
+# APK ставити треба, лише коли змінився сам застосунок (android/, jsqr.js) або сторінці потрібне те, чого
+# старіший застосунок не вміє. Тоді підніми APP_NEEDED до VERSION: телефон запропонує оновити застосунок.
+APP_NEEDED = "2.9.1"
 
 # Звідки пульт бере оновлення: розділ Releases цього репозиторію на GitHub (див. updater.py).
 UPDATE_REPO = "heresiarchus/pult-pc"

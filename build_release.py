@@ -33,11 +33,11 @@ LINUX_FILES = [
     "install.py", "start.py", "autostart_off.py", "start.sh", "install-linux.sh", "requirements.txt",
     "README.md", "CHANGELOG.md",
     "web/index.html", "web/manifest.webmanifest", "web/icon.svg", "web/icon-192.png", "web/icon-512.png",
-    "web/icon.ico", "web/pult.apk",
+    "web/icon.ico", "web/pult.apk", "web/page-sig.json",
 ]
 
 sys.path.insert(0, str(HERE))
-from controls import UPDATE_REPO, VERSION, version_code  # noqa: E402
+from controls import APP_NEEDED, UPDATE_REPO, VERSION, version_code  # noqa: E402
 
 
 def notes(version: str) -> str:
@@ -62,6 +62,18 @@ def linux_zip(out: Path) -> None:
             z.writestr(info, src.read_bytes(), compresslevel=9)
 
 
+def check_page_sig() -> None:
+    """Підпис сторінки (build_android.py) має бути саме для цієї версії й саме цього web/index.html:
+    інакше застосунок не прийме сторінку з ПК і проситиме перевстановлення."""
+    try:
+        sig = json.loads((HERE / "web" / "page-sig.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("Немає web/page-sig.json — спершу запусти build_android.py") from None
+    html = hashlib.sha256((HERE / "web" / "index.html").read_bytes()).hexdigest()
+    if sig.get("code") != version_code(VERSION) or sig.get("sha256") != html:
+        raise SystemExit("web/page-sig.json не для цієї версії чи сторінки — запусти build_android.py ще раз")
+
+
 def describe(path: Path) -> dict:
     data = path.read_bytes()
     return {"name": path.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
@@ -76,6 +88,7 @@ def main() -> int:
         raise SystemExit("Немає збірки для Windows — спершу запусти build_windows.py")
     if not APK.is_file():
         raise SystemExit("Немає web/pult.apk — спершу запусти build_android.py")
+    check_page_sig()
 
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir(parents=True)
@@ -85,6 +98,7 @@ def main() -> int:
 
     apk = describe(OUT / "PultPC.apk")
     apk["code"] = version_code(VERSION)
+    apk["needed"] = version_code(APP_NEEDED)  # чи доведеться після ПК оновлювати й застосунок
     manifest = {
         "version": VERSION,
         "date": time.strftime("%Y-%m-%d"),

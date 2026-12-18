@@ -46,8 +46,8 @@ if sys.stderr is None:  # pythonw (фоновий запуск): консолі 
     sys.stderr = sys.stdout = open(HERE / "server.log", "w", encoding="utf-8", buffering=1)
 
 sys.path.insert(0, str(HERE))
-from controls import (ACTIONS, VERSION, ControlError, log, make_backend, session_env, shared_url,  # noqa: E402
-                      version_code)
+from controls import (ACTIONS, APP_NEEDED, VERSION, ControlError, log, make_backend, session_env,  # noqa: E402
+                      shared_url, version_code)
 from lamp import LampError, LampService  # noqa: E402
 from updater import Updater, UpdateError  # noqa: E402
 
@@ -61,6 +61,22 @@ STATIC = {
 }
 UNAUTHORIZED = {"ok": False, "error": "Ключ не підходить. Відскануй QR-код на ПК ще раз."}
 APK = WEB / "pult.apk"  # застосунок для Android (build_android.py)
+PAGE_SIG = WEB / "page-sig.json"  # підпис сторінки пульта ключем застосунку (build_android.py)
+
+
+def page_signature() -> dict | None:
+    """Підпис web/index.html цієї версії: {"code", "sig"}. З ним застосунок для Android бере нову сторінку
+    пульта у ПК без перевстановлення (і перевіряє, що її підписано тим самим ключем, що й сам застосунок).
+    Немає підпису (пульт з git) чи він від іншої версії — сторінки не пропонуємо."""
+    try:
+        d = json.loads(PAGE_SIG.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or d.get("code") != version_code() or not isinstance(d.get("sig"), str):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9+/=]{16,2048}", d["sig"]):
+        return None
+    return {"code": d["code"], "sig": d["sig"]}
 HOST_RE = re.compile(r"^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):\d{1,5}$")
 
 
@@ -627,6 +643,10 @@ class App:
             "demo": self.backend.demo,
             "apk": APK.is_file(),
             "apk_code": apk_code,
+            # сторінка пульта, яку застосунок може взяти тут без перевстановлення, і найстаріший застосунок,
+            # з яким вона працює (старіший треба оновити)
+            "page_code": (page_signature() or {}).get("code"),
+            "app_needed": version_code(APP_NEEDED),
             "update": self.updater.info(),
             "lamps": self.lamps.states(),  # збережений стан; свіжий телефон дочитає з /api/lamp
         }
@@ -703,8 +723,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args) -> None:  # noqa: A002  кожен запит не логуємо
         pass
 
-    def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store") -> None:
+    def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store", extra: dict | None = None) -> None:
         self.send_response(code)
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
@@ -790,6 +812,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, **self.app.updater.info()})
             if url.path == "/api/lamp":
                 return self._json(200, {"ok": True, "lamps": self.app.lamps.states(wait=2.5)})
+            if url.path == "/api/page":
+                return self._page()
         if url.path == "/pult.apk":
             return self._apk(query)
         self._json(404, {"ok": False, "error": "Не знайдено"})
@@ -837,6 +861,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {"ok": False, "error": f"Помилка на ПК: {e}"})
         self._json(200, {"ok": True, **result})
 
+
+    def _page(self) -> None:
+        """Сторінка пульта для застосунку на Android разом із підписом (див. page_signature)."""
+        sig = page_signature()
+        try:
+            body = (WEB / "index.html").read_bytes() if sig else None
+        except OSError:
+            body = None
+        if body is None:
+            return self._json(404, {"ok": False, "error": "Сторінки для застосунку в цій версії пульта немає"})
+        self._send(200, body, "text/html; charset=utf-8",
+                   extra={"X-Pult-Page": str(sig["code"]), "X-Pult-Sig": sig["sig"]})
 
     def _apk(self, query: dict) -> None:
         """Застосунок для Android з уже вшитими адресою й ключем цього ПК: після встановлення

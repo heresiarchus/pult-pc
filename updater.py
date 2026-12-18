@@ -18,7 +18,7 @@
   {"version": "2.2", "notes": "що нового", "files": {
       "windows": {"name": "PultPC-Windows.zip", "size": 123, "sha256": "…"},
       "linux":   {"name": "PultPC-Linux.zip",   "size": 123, "sha256": "…"},
-      "apk":     {"name": "PultPC.apk",         "size": 123, "sha256": "…", "code": 20200}}}
+      "apk":     {"name": "PultPC.apk",         "size": 123, "sha256": "…", "code": 20200, "needed": 20200}}}
 """
 from __future__ import annotations
 
@@ -80,8 +80,10 @@ def parse_manifest(data: bytes) -> dict:
                 and 0 < size <= MAX_FILE and SHA_RE.fullmatch(sha)):
             raise UpdateError("Опис оновлення пошкоджений")
         files[kind] = {"name": name, "size": size, "sha256": sha}
-        if kind == "apk" and isinstance(f.get("code"), int):
-            files[kind]["code"] = f["code"]
+        if kind == "apk":
+            for k in ("code", "needed"):  # needed — найстаріший застосунок, з яким працює сторінка нової версії
+                if isinstance(f.get(k), int):
+                    files[kind][k] = f[k]
     notes = d.get("notes")
     return {"version": d["version"], "notes": notes[:3000] if isinstance(notes, str) else "", "files": files}
 
@@ -169,6 +171,8 @@ class Updater:
                 "available": newer,
                 "can_install": newer and self.mode is not None and self.mode in latest["files"],
                 "notes": latest["notes"] if newer else "",
+                # чи доведеться після ПК оновити й застосунок для Android (None — невідомо)
+                "app_needed": latest["files"].get("apk", {}).get("needed") if newer else None,
                 "manual": manual,
                 "state": self._state,
                 "progress": self._progress,
@@ -327,6 +331,10 @@ class Updater:
             shutil.copymode(f, tmp)
             os.replace(tmp, target)  # кожен файл — цілим, навіть якщо щось піде не так посередині
         shutil.rmtree(work, ignore_errors=True)
+        # скомпільовані старі модулі: Python звіряє їх із файлами лише за часом і розміром (до секунди),
+        # тож «2.9.1» → «2.9.2», замінене в ту саму секунду, він міг би не помітити
+        for cache in self.root.rglob("__pycache__"):
+            shutil.rmtree(cache, ignore_errors=True)
         self._set(state="restarting")
         log("Файли оновлено, перезапускаю пульт…")
         self.on_restart()

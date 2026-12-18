@@ -43,7 +43,7 @@ TOP = "Пульт ПК"
 APP_FILES = ["server.py", "controls.py", "win.py", "winsetup.py", "apkpatch.py", "updater.py", "lamp.py", "tuya.py",
              "ledvance.py"]
 WEB_FILES = ["index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon.ico",
-             "pult.apk"]  # pult.apk — застосунок для Android (build_android.py)
+             "pult.apk", "page-sig.json"]  # pult.apk і підпис сторінки page-sig.json — з build_android.py
 ROOT_FILES = ["python3.dll", "vcruntime140.dll", "vcruntime140_1.dll"]  # + python3XX.dll
 # Пульту не потрібні: менше файлів — швидше встановлення.
 SKIP_LIB = {"site-packages", "ensurepip", "venv", "idlelib", "tkinter", "turtledemo", "turtle.py", "test",

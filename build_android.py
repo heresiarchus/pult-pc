@@ -10,10 +10,15 @@ Gradle не потрібен: застосунок крихітний і без 
 (на GitHub — секрет із такою назвою) або файл android/keystore-password.txt (його в git немає).
 Той самий ключ потрібен, щоб нова версія ставилась поверх старої; згубиш ключ чи пароль —
 застосунок доведеться видалити й поставити заново.
-Сторінка застосунку — це той самий web/index.html, що й у браузері.
+Сторінка застосунку — це той самий web/index.html, що й у браузері. Тим самим ключем підписується і вона:
+web/page-sig.json. З цим підписом застосунок бере нову сторінку у свого ПК без перевстановлення
+(PageUpdate.java), а підробку від когось у мережі не прийме. Для підпису потрібен пакет cryptography.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -31,6 +36,8 @@ MIN_SDK, TARGET_SDK = 24, 35
 WEB_ASSETS = ["index.html", "icon.svg", "icon-192.png", "icon-512.png", "jsqr.js", "jsqr-LICENSE.txt"]
 KEYSTORE, KEY_ALIAS = SRC / "pult.keystore", "pult"
 PASSWORD_FILE = SRC / "keystore-password.txt"
+PAGE_SIG = HERE / "web" / "page-sig.json"
+PAGE_PREFIX = b"PultPC page\n"  # підписане: PAGE_PREFIX + versionCode + "\n" + web/index.html
 
 
 def keystore_password() -> str:
@@ -83,11 +90,37 @@ def version_code(ver: str) -> int:
     return code(ver)
 
 
+def page_message(code: int, html: bytes) -> bytes:
+    return PAGE_PREFIX + str(code).encode("ascii") + b"\n" + html
+
+
+def sign_page(code: int, password: str) -> None:
+    """web/page-sig.json: підпис web/index.html ключем застосунку (RSA, SHA-256, PKCS#1 v1.5 — підпис
+    щоразу той самий для тих самих даних). Застосунок звіряє його з сертифікатом, яким підписано сам APK."""
+    try:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+        from cryptography.hazmat.primitives.serialization import pkcs12
+    except ImportError:
+        raise SystemExit("Щоб підписати сторінку пульта, потрібен пакет cryptography: pip install cryptography") from None
+    key, cert, _ = pkcs12.load_key_and_certificates(KEYSTORE.read_bytes(), password.encode("utf-8"))
+    html = (HERE / "web" / "index.html").read_bytes()
+    message = page_message(code, html)
+    sig = key.sign(message, padding.PKCS1v15(), hashes.SHA256())
+    cert.public_key().verify(sig, message, padding.PKCS1v15(), hashes.SHA256())  # самоперевірка
+    PAGE_SIG.write_text(json.dumps({
+        "code": code,
+        "sha256": hashlib.sha256(html).hexdigest(),  # щоб build_release.py помітив, якщо сторінку змінено після
+        "sig": base64.b64encode(sig).decode("ascii"),
+    }, indent=1) + "\n", "utf-8")
+
+
 def main() -> int:
     android_jar, tools = sdk()
     ver = version()
     code = version_code(ver)  # 2.2 → 20200
     os.environ["PULT_KEYSTORE_PASSWORD"] = keystore_password()  # apksigner візьме звідси, не з командного рядка
+    sign_page(code, os.environ["PULT_KEYSTORE_PASSWORD"])
     shutil.rmtree(BUILD, ignore_errors=True)
     for d in ("assets/web", "gen", "classes", "dex"):
         (BUILD / d).mkdir(parents=True)
@@ -117,7 +150,7 @@ def main() -> int:
         "--out", OUT, BUILD / "aligned.apk")
     run(tool(tools, "apksigner"), "verify", OUT)
     Path(str(OUT) + ".idsig").unlink(missing_ok=True)
-    print(f"Готово: {OUT} ({OUT.stat().st_size / 1024:.0f} КБ)")
+    print(f"Готово: {OUT} ({OUT.stat().st_size / 1024:.0f} КБ), підпис сторінки — {PAGE_SIG.name}")
     return 0
 
 
