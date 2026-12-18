@@ -12,8 +12,9 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-VERSION = "2.6.2"
+VERSION = "2.7"
 
 # Звідки пульт бере оновлення: розділ Releases цього репозиторію на GitHub (див. updater.py).
 UPDATE_REPO = "heresiarchus/pult-pc"
@@ -41,7 +42,7 @@ ACTIONS = {
     # системна гучність
     "vol_up", "vol_down", "vol_mute",
     # гарячі клавіші YouTube: потрібна активна вкладка YouTube
-    "yt_back", "yt_forward", "yt_fullscreen", "yt_captions", "yt_slower", "yt_faster",
+    "yt_back", "yt_forward", "yt_play", "yt_fullscreen", "yt_captions", "yt_slower", "yt_faster",
     # екран і сон
     "screen_off", "screen_on", "sleep_now",
 }
@@ -54,6 +55,79 @@ class ControlError(Exception):
 def log(*args) -> None:
     if sys.stderr is not None:
         print(time.strftime("%H:%M:%S"), *args, file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- посилання з телефона
+
+URL_IN_TEXT = re.compile(r"https?://[^\s<>\"'«»“”]+", re.I)
+YT_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com"}
+YT_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+YT_KEEP = ("v", "t", "start", "list", "index")  # решту (si, feature, pp…) YouTube додає для статистики
+
+
+def shared_url(text) -> str:
+    """Посилання, яке телефон надіслав через «Поділитися»: перше http(s)-посилання в тексті
+    (застосунки часто додають до нього назву відео). Посилання YouTube — до звичайного вигляду
+    для комп'ютера: youtu.be, shorts і мобільна версія → www.youtube.com/watch?v=…"""
+    if not isinstance(text, str):
+        raise ValueError("url")
+    m = URL_IN_TEXT.search(text[:4000])
+    if not m:
+        raise ControlError("Не бачу посилання. Поділись відео з YouTube або посиланням з браузера.")
+    url = m.group(0).rstrip(".,;:!?")
+    while url.endswith(")") and url.count(")") > url.count("("):  # «(дивись https://…)»
+        url = url[:-1]
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        parts.port  # noqa: B018  кривий порт — ValueError
+    except ValueError:
+        host = ""
+    if not host or len(url) > 2000 or any(ord(c) < 33 or ord(c) == 127 for c in url):
+        raise ControlError("Посилання якесь дивне — не відкриваю.")
+    return _youtube_url(parts, host) or url
+
+
+def _youtube_url(parts, host: str) -> str | None:
+    query = parse_qs(parts.query)
+    path = parts.path.rstrip("/")
+    video = None
+    if host == "youtu.be":
+        video = path.lstrip("/")
+    elif host in YT_HOSTS:
+        m = re.fullmatch(r"/(?:shorts|live|embed)/([^/]+)", path)
+        if m:
+            video = m.group(1)
+        elif path == "/watch":
+            video = (query.get("v") or [""])[0]
+        else:  # канал, плейлист, пошук: лише мобільну версію — на звичайну
+            if host == "www.youtube.com":
+                return None
+            return urlunsplit(("https", "www.youtube.com", parts.path, parts.query, parts.fragment))
+    if not video or not YT_ID.fullmatch(video):
+        return None
+    keep = [("v", video)] + [(k, query[k][0]) for k in YT_KEEP if k != "v" and query.get(k)]
+    return "https://www.youtube.com/watch?" + urlencode(keep)
+
+
+SESSION_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+                "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
+
+
+def session_env() -> dict:
+    """Оточення графічного сеансу Linux. Служба systemd --user стартує ще до того, як GNOME
+    передасть їй DISPLAY і WAYLAND_DISPLAY, тож беремо їх у systemd на момент запиту."""
+    env = dict(os.environ)
+    try:
+        out = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True,
+                             timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return env
+    for line in out.splitlines():
+        name, sep, value = line.partition("=")
+        if sep and name in SESSION_VARS and not env.get(name) and not value.startswith("$'"):
+            env[name] = value
+    return env
 
 
 class PowerShellDown(ControlError):
@@ -183,6 +257,10 @@ class DemoBackend:
 
     def action(self, name: str, times: int = 1) -> None:
         log(f"[демо] дія: {name}" + (f" ×{times}" if times > 1 else ""))
+
+    def open_url(self, url: str, video: bool = False) -> dict:
+        log(f"[демо] відкрити в браузері: {url}")
+        return {"browser": None, "playing": None}
 
 
 def make_backend(demo: bool = False):

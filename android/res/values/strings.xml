@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Пульт ПК</string>
+    <!-- пункт у меню «Поділитися» (YouTube, браузер): відкрити посилання на ПК -->
+    <string name="share_label">Відкрити на ПК</string>
 </resources>

@@ -35,6 +35,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="pultpc" android:host="add" />
             </intent-filter>
+            <!-- «Поділитися» в YouTube чи браузері → «Відкрити на ПК»: відео відкриється новою вкладкою на ПК -->
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

@@ -136,6 +136,11 @@
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .hint { color: var(--muted); font-size: 13px; margin: 12px 2px 0; }
   .hint.err { color: var(--bad); }
+  .share-note { background: var(--btn); border-radius: 18px; padding: 12px 14px 14px; margin-bottom: 14px; }
+  .share-note p { margin: 0 0 12px; font-size: 14px; line-height: 1.4; }
+  .share-note .btn { width: 100%; min-height: 50px; flex-direction: row; gap: 8px; background: var(--accent);
+                     color: var(--on-accent); }
+  .share-note .btn svg { width: 22px; height: 22px; }
 
   .mon { margin-bottom: 16px; }
   .mon-head { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; margin: 0 4px 8px; color: var(--muted); }
@@ -360,6 +365,13 @@
 <main class="panes" id="panes">
 <section class="pane" data-pane="yt" role="tabpanel" aria-label="YouTube">
 <div class="card">
+  <div id="shareNote" class="share-note" hidden>
+    <p id="shareText"></p>
+    <button class="btn" data-act="yt_play">
+      <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M7 5.5v13L18 12z"/></svg>
+      Запустити відео на ПК
+    </button>
+  </div>
   <div class="media">
     <button class="btn" data-act="media_prev" aria-label="Попереднє відео">
       <svg class="ico" viewBox="0 0 24 24"><path class="f" d="M6 6h2.2v12H6zM9.5 12 18 6v12z"/></svg>
@@ -411,6 +423,7 @@
     </button>
   </div>
   <p class="hint">Ці кнопки й перемотка натискають клавіші YouTube: вкладка з YouTube має бути відкрита й активна.</p>
+  <p id="shareHint" class="hint" hidden>Інше відео — з телефона: у YouTube «Поділитися» → «Відкрити на ПК». Воно відкриється новою вкладкою, а те, що грало, стане на паузу.</p>
 </div>
 </section>
 
@@ -842,17 +855,64 @@ window.addEventListener('resize', () => { if (paneNow) showPane(paneNow.dataset.
 showPane(localStorage.getItem(LS_TAB) || 'yt', false);
 if (!paneNow) showPane('yt', false);
 
+// ---------- «Поділитися» → «Відкрити на ПК»: відео з YouTube (чи посилання з браузера) на телефоні
+// відкривається новою вкладкою в браузері ПК, а те, що грало, ПК ставить на паузу
+const URL_IN_TEXT = /https?:\/\/[^\s<>"'«»“”]+/i;
+let shareSeq = 0;
+function shareNote(text) {
+  $('#shareText').textContent = text || '';
+  $('#shareNote').hidden = !text;
+  panesLayout();
+}
+async function openShared(text) {
+  const m = String(text || '').match(URL_IN_TEXT);
+  if (!m) { toast('Не бачу посилання. Поділись відео з YouTube або посиланням з браузера.', true); return; }
+  const pc = current();
+  if (!pc) { toast('Спершу додай комп’ютер: відскануй QR-код, який показує ПК', true); return; }
+  const seq = ++shareSeq;
+  shareNote('');
+  showPane('yt', true);
+  toast(`Відкриваю на «${label(pc)}»…`);
+  try {
+    const r = await api('/api/open', { url: m[0].slice(0, 2000) }, 15000);
+    if (seq !== shareSeq) return;
+    const where = r.browser ? ` у ${r.browser}` : '';
+    if (r.playing === false) {
+      toast(`Відкрито${where}, але відео ще не грає`);
+      shareNote(r.browser === 'Firefox'
+        ? 'Firefox не дав відео запуститися саме. Кнопка нижче натисне на ПК клавішу K — як ▶ на самому відео. '
+          + 'Щоб надалі вмикалось одразу: у Firefox на ПК клацни перекреслений ▶ в адресному рядку → «Дозволити аудіо й відео».'
+        : 'Відео відкрито, але воно ще не грає: браузер не дозволив автовідтворення або сторінка ще вантажиться. '
+          + 'Кнопка нижче натисне на ПК клавішу K — як ▶ на самому відео.');
+    } else {
+      toast(`Відкрито на «${label(pc)}»${where}`);
+    }
+  } catch (e) {
+    if (seq !== shareSeq) return;
+    fail(e.message === 'Не знайдено' ? new Error(`Онови пульт на «${label(pc)}»: ця версія ще не вміє відкривати посилання`) : e);
+  }
+}
+// застосунок: прийшло посилання з «Поділитися» (забираємо його самі — так воно не загубиться, поки сторінка вантажиться)
+window.pultShared = () => {
+  let text = null;
+  try { text = APP && APP.takeShared ? APP.takeShared() : null; } catch (e) { /* старий застосунок */ }
+  if (text) openShared(text);
+};
+
 // ---------- кнопки дій
 document.querySelectorAll('[data-act]').forEach((btn) => {
   const action = btn.dataset.act;
   const times = Number(btn.dataset.times) || 1;
-  const send = () => api('/api/action', { action, times })
-    .then(() => {
+  const send = () => {
+    // браузер не запустив надіслане відео сам: ⏯ — клавішею K у новій вкладці (медіакнопка ввімкнула б попереднє)
+    const act = action === 'media_play_pause' && !$('#shareNote').hidden ? 'yt_play' : action;
+    return api('/api/action', { action: act, times }).then(() => {
+      if (act === 'yt_play') shareNote('');
       if (btn.dataset.toast) toast(btn.dataset.toast);
       // «Увімкнути» вмикає й монітори, вимкнені окремо: за мить покажемо їхній новий стан
       if (action === 'screen_on' && $('#monPowerList .is-off')) setTimeout(() => refresh(false), 3000);
-    })
-    .catch(fail);
+    }).catch(fail);
+  };
 
   if (btn.hasAttribute('data-hold')) {
     // гучність: натиснув — крок, тримаєш — повторюється. Крок іде, коли відпустив палець:
@@ -2325,6 +2385,7 @@ if (APP) {
     syncVolumeKeys();
   });
   $('#scanBtn').hidden = false;
+  $('#shareHint').hidden = false;
   $('#addHint').textContent = 'Пульт попросить комп’ютер показати QR-код на екрані, а ти наведи на нього камеру. '
     + `Якщо сторінка з QR-кодом не відкрилась сама: ${HOW_QR}.`;
 }
@@ -2368,6 +2429,7 @@ async function init() {
   }
   await refresh(true);
   if (fresh) offerMerge();
+  window.pultShared();  // застосунок відкрито через «Поділитися» → «Відкрити на ПК»
 }
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });

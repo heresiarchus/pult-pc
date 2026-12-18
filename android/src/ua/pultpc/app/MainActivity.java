@@ -43,6 +43,7 @@ import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Пульт ПК: та сама сторінка пульта (assets/web/index.html), що й у браузері, плюс:
@@ -65,6 +66,8 @@ public class MainActivity extends Activity {
     private volatile boolean volumeKeys;
     private long lastVolume;
     private PermissionRequest pendingCamera; // сторінка просить камеру, а Android ще питає дозволу
+    // посилання з «Поділитися», яке сторінка ще не забрала
+    private final AtomicReference<String> shared = new AtomicReference<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -93,6 +96,11 @@ public class MainActivity extends Activity {
         JSONArray pcs = new JSONArray();
         append(pcs, injectedPcs());
         append(pcs, intentPcs(getIntent()));
+        // посилання з «Поділитися» сторінка забере, щойно завантажиться. Але не тоді, коли застосунок
+        // відкрито з «Недавніх» чи відновлено системою: Android повторює той самий запит, а відео вже відкрито
+        if (state == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            shared.set(sharedText(getIntent()));
+        }
         web.loadUrl(pageUrl(pcs));
         if (SelfUpdate.ACTION_STATUS.equals(getIntent().getAction())) {
             update.onStatus(getIntent());
@@ -107,6 +115,12 @@ public class MainActivity extends Activity {
             return;
         }
         setIntent(intent);
+        String text = sharedText(intent);
+        if (text != null) {
+            shared.set(text);
+            web.evaluateJavascript("window.pultShared && pultShared()", null);
+            return;
+        }
         JSONArray pcs = intentPcs(intent);
         if (pcs != null && pcs.length() > 0) {
             web.loadUrl(pageUrl(pcs));
@@ -230,6 +244,19 @@ public class MainActivity extends Activity {
         } catch (JSONException | IllegalArgumentException e) {
             return null;
         }
+    }
+
+    /** «Поділитися» → «Відкрити на ПК»: текст із посиланням (YouTube додає до нього ще й назву відео). */
+    private static String sharedText(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) {
+            return null;
+        }
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (text == null || text.length() == 0) {
+            return null;
+        }
+        String s = text.toString();
+        return s.length() > 4000 ? s.substring(0, 4000) : s;
     }
 
     private static String sha256(byte[] data) {
@@ -414,6 +441,12 @@ public class MainActivity extends Activity {
                 }
                 reply(id, status, text);
             });
+        }
+
+        /** Посилання з «Поділитися» (лише раз: друге звертання дає null). */
+        @JavascriptInterface
+        public String takeShared() {
+            return shared.getAndSet(null);
         }
 
         @JavascriptInterface

@@ -21,7 +21,7 @@ import subprocess
 import threading
 import time
 
-from controls import ControlError, log
+from controls import SESSION_VARS, ControlError, log, session_env
 
 MPRIS_PATH = "/org/mpris/MediaPlayer2"
 MPRIS_PLAYER = "org.mpris.MediaPlayer2.Player"
@@ -59,15 +59,20 @@ def _is_browser(bus_name: str) -> bool:
     return any(h in bus_name.lower() for h in BROWSER_HINTS)
 
 
-def mpris_players() -> list[str]:
+def mpris_pids() -> dict[str, int]:
+    """Плеєри MPRIS і PID програм, яким вони належать."""
     out = run(["busctl", "--user", "list", "--no-legend", "--no-pager"], check=False)
-    players = []
+    players = {}
     for line in out.splitlines():
         parts = line.split()
         # друга колонка — PID; «-» означає, що програма не запущена
-        if len(parts) > 1 and parts[0].startswith("org.mpris.MediaPlayer2.") and parts[1] != "-":
-            players.append(parts[0])
+        if len(parts) > 1 and parts[0].startswith("org.mpris.MediaPlayer2.") and parts[1].isdigit():
+            players[parts[0]] = int(parts[1])
     return players
+
+
+def mpris_players() -> list[str]:
+    return list(mpris_pids())
 
 
 def mpris_prop(player: str, prop: str):
@@ -93,6 +98,103 @@ def pick_player() -> str | None:
     return max(players, key=lambda p: (rank.get(mpris_prop(p, "PlaybackStatus"), 0), _is_browser(p)))
 
 
+# ---------------------------------------------------------------- посилання з телефона — у браузер
+
+PROC = "/proc"
+# з оточення браузера: його дисплей і D-Bus — щоб посилання потрапило саме в нього, а не в новий запуск
+BROWSER_ENV = SESSION_VARS + ("XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "MOZ_ENABLE_WAYLAND", "MOZ_DBUS_REMOTE",
+                              "GDK_BACKEND")
+BROWSER_NAMES = (("firefox", "Firefox"), ("librewolf", "LibreWolf"), ("brave", "Brave"), ("vivaldi", "Vivaldi"),
+                 ("opera", "Opera"), ("edge", "Edge"), ("chromium", "Chromium"), ("chrome", "Chrome"),
+                 ("yandex", "Yandex"), ("zen", "Zen"))
+OPEN_WAIT = 9.0  # с: стільки чекаємо, чи заграє надіслане відео
+
+
+def browser_name(text: str) -> str | None:
+    text = text.lower()
+    return next((name for hint, name in BROWSER_NAMES if hint in text), None)
+
+
+def browser_command(pid: int) -> list[str] | None:
+    """Як запустити той самий браузер, що вже працює (PID): тоді посилання відкриється в ньому новою вкладкою."""
+    try:
+        with open(f"{PROC}/{pid}/root/.flatpak-info", encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^name=(\S+)", f.read(), re.M)
+        return ["flatpak", "run", m.group(1)] if m and shutil.which("flatpak") else None
+    except OSError:
+        pass  # не flatpak
+    try:
+        exe = os.readlink(f"{PROC}/{pid}/exe")
+    except OSError:
+        return None
+    exe = exe.removesuffix(" (deleted)")  # браузер оновився, поки працював
+    snap = re.match(r"/snap/([^/]+)/", exe)
+    if snap:
+        exe = "/snap/bin/" + snap.group(1)
+    return [exe] if os.path.isfile(exe) and os.access(exe, os.X_OK) else None
+
+
+def browser_env(pid: int) -> dict:
+    env = session_env()
+    try:
+        with open(f"{PROC}/{pid}/environ", "rb") as f:
+            data = f.read()
+    except OSError:
+        return env
+    for item in data.split(b"\0"):
+        name, sep, value = item.decode("utf-8", "replace").partition("=")
+        if sep and name in BROWSER_ENV:
+            env[name] = value
+    return env
+
+
+def launch(cmd: list[str], env: dict) -> bool:
+    try:
+        p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    threading.Thread(target=p.wait, daemon=True).start()  # браузер передасть посилання й завершиться
+    return True
+
+
+def open_url(url: str, video: bool) -> dict:
+    """Відкрити посилання новою вкладкою. Відео, що грало, — на паузу. Браузер — той, де вже дивились
+    відео (Firefox чи Chrome), інакше — браузер за замовчуванням. Для відео ще й чекаємо, чи воно заграло:
+    Firefox без дозволу на автовідтворення лишає його на паузі."""
+    try:
+        players = mpris_pids()
+    except ControlError:  # немає busctl (systemd): просто браузер за замовчуванням
+        players, video = {}, False
+    states = {p: mpris_prop(p, "PlaybackStatus") for p in players}
+    for p, st in states.items():
+        if st == "Playing":
+            try:
+                mpris_call(p, "Pause")
+            except ControlError as e:
+                log("Не вдалося поставити на паузу:", e)
+    rank = {"Playing": 2, "Paused": 1}
+    browser = None
+    for p in sorted((p for p in players if _is_browser(p)), key=lambda p: -rank.get(states[p], 0)):
+        cmd = browser_command(players[p])
+        if cmd and launch(cmd + [url], browser_env(players[p])):
+            browser = browser_name(" ".join(cmd)) or browser_name(p) or "браузер"
+            break
+    else:
+        env = session_env()
+        if not any(launch([*cmd, url], env) for cmd in (["gio", "open"], ["xdg-open"])):
+            raise ControlError("Не вдалося відкрити браузер на ПК.")
+    log(f"Телефон надіслав посилання: відкриваю {url}" + (f" у {browser}" if browser else ""))
+    if not video:  # не відео або не бачимо плеєрів — не чекаємо
+        return {"browser": browser, "playing": None}
+    end = time.monotonic() + OPEN_WAIT
+    while time.monotonic() < end:
+        time.sleep(0.4)
+        if any(_is_browser(p) and mpris_prop(p, "PlaybackStatus") == "Playing" for p in mpris_players()):
+            return {"browser": browser, "playing": True}
+    return {"browser": browser, "playing": False}
+
+
 # ---------------------------------------------------------------- віртуальна клавіатура
 
 EV_SYN, EV_KEY, SYN_REPORT = 0x00, 0x01, 0
@@ -101,7 +203,7 @@ UI_DEV_CREATE = 0x5501
 BUS_VIRTUAL = 0x06
 
 KEY_LEFTSHIFT = 42
-KEY_F, KEY_J, KEY_L, KEY_C, KEY_COMMA, KEY_DOT = 33, 36, 38, 46, 51, 52
+KEY_F, KEY_J, KEY_K, KEY_L, KEY_C, KEY_COMMA, KEY_DOT = 33, 36, 37, 38, 46, 51, 52
 KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
 KEY_NEXTSONG, KEY_PLAYPAUSE, KEY_PREVIOUSSONG = 163, 164, 165
 
@@ -110,7 +212,7 @@ MEDIA_KEYS = {
     "vol_up": KEY_VOLUMEUP, "vol_down": KEY_VOLUMEDOWN, "vol_mute": KEY_MUTE,
 }
 YT_KEYS = {
-    "yt_back": (KEY_J, False), "yt_forward": (KEY_L, False),
+    "yt_back": (KEY_J, False), "yt_forward": (KEY_L, False), "yt_play": (KEY_K, False),
     "yt_fullscreen": (KEY_F, False), "yt_captions": (KEY_C, False),
     "yt_slower": (KEY_COMMA, True), "yt_faster": (KEY_DOT, True),
 }
@@ -660,6 +762,9 @@ class LinuxBackend(LinuxBrightness):
             _later(1.0, lambda: run(["systemctl", "suspend"]))
         else:
             raise ControlError("Невідома дія")
+
+    def open_url(self, url: str, video: bool = False) -> dict:
+        return open_url(url, video)
 
     def _youtube_key(self, name: str) -> None:
         if not any(_is_browser(p) for p in mpris_players()):

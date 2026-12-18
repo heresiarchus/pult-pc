@@ -62,6 +62,10 @@ _sig(user32.AttachThreadInput, wintypes.BOOL, wintypes.DWORD, wintypes.DWORD, wi
 _sig(user32.PostMessageW, wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 _sig(kernel32.GetCurrentThreadId, wintypes.DWORD)
 _sig(kernel32.SetThreadExecutionState, wintypes.DWORD, wintypes.DWORD)
+_sig(kernel32.OpenProcess, wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+_sig(kernel32.QueryFullProcessImageNameW, wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+     ctypes.POINTER(wintypes.DWORD))
+_sig(kernel32.CloseHandle, wintypes.BOOL, wintypes.HANDLE)
 _sig(powrprof.SetSuspendState, wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN)
 _sig(user32.EnumDisplayMonitors, wintypes.BOOL, wintypes.HDC, ctypes.POINTER(wintypes.RECT), MONITORENUMPROC,
      wintypes.LPARAM)
@@ -92,6 +96,7 @@ EDD_GET_DEVICE_INTERFACE_NAME = 0x00000001
 VCP_BRIGHTNESS = 0x10
 VCP_POWER = 0xD6  # режим живлення: 1 — увімкнено, 4 — сон (DPM off), 5 — вимкнено
 CREATE_NO_WINDOW = 0x08000000
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 # Медіаклавіші й гучність (як на мультимедійній клавіатурі)
 MEDIA_KEYS = {
@@ -107,6 +112,7 @@ MEDIA_KEYS = {
 YT_KEYS = {
     "yt_back": (ord("J"), False),      # −10 с
     "yt_forward": (ord("L"), False),   # +10 с
+    "yt_play": (ord("K"), False),      # пауза/відтворення саме в активній вкладці
     "yt_fullscreen": (ord("F"), False),
     "yt_captions": (ord("C"), False),
     "yt_slower": (0xBC, True),         # Shift + ,  →  «<»
@@ -160,6 +166,82 @@ def find_youtube_window():
 
     user32.EnumWindows(WNDENUMPROC(on_window), 0)
     return found[0] if found else None
+
+
+# ---------------------------------------------------------------- посилання з телефона — у браузер
+
+BROWSER_EXES = {"chrome.exe": "Chrome", "msedge.exe": "Edge", "firefox.exe": "Firefox", "brave.exe": "Brave",
+                "opera.exe": "Opera", "vivaldi.exe": "Vivaldi", "librewolf.exe": "LibreWolf", "zen.exe": "Zen",
+                "chromium.exe": "Chromium"}
+OPEN_WAIT = 9.0  # с: стільки чекаємо, чи заграє надіслане відео
+
+
+def _window_exe(hwnd) -> str | None:
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return None
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        return buf.value if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else None
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def browser_windows() -> list[tuple]:
+    """Видимі вікна браузерів: (вікно, exe, заголовок), як вони лежать — згори вниз."""
+    found = []
+
+    def on_window(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            title = _title(hwnd)
+            exe = _window_exe(hwnd) if title else None
+            if exe and os.path.basename(exe).lower() in BROWSER_EXES:
+                found.append((hwnd, exe, title))
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(on_window), 0)
+    return found
+
+
+def pick_browser(windows: list[tuple]):
+    """Де відкривати посилання: спершу вікно з YouTube (активне — першим), далі — найвище вікно браузера."""
+    fg = user32.GetForegroundWindow()
+    return min(windows, key=lambda w: (not _is_youtube(w[2]), w[0] != fg), default=None)
+
+
+# Системні медіасесії (SMTC, Windows 10 1809+): що зараз грає, пауза. Через запущену PowerShell 5.1:
+# асинхронні виклики WinRT там чекаються через AsTask.
+SMTC_INIT = (
+    "if(-not $global:pultAwait){Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
+    "$global:pultAwait=[System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and "
+    "$_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'}|"
+    "Select-Object -First 1};"
+    "if(-not $global:pultMedia){$c=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,"
+    "Windows.Media.Control,ContentType=WindowsRuntime];"
+    "$x=$global:pultAwait.MakeGenericMethod($c).Invoke($null,@($c::RequestAsync()));"
+    "if(-not $x.Wait(3000)){throw 'SMTC'};$global:pultMedia=$x.Result};"
+)
+SMTC_PAUSE = SMTC_INIT + (
+    "$n=0;foreach($s in $global:pultMedia.GetSessions()){if($s.GetPlaybackInfo().PlaybackStatus -eq 'Playing'){"
+    "$global:pultAwait.MakeGenericMethod([bool]).Invoke($null,@($s.TryPauseAsync())).Wait(2000)|Out-Null;$n++}};$n"
+)
+SMTC_PLAYING = SMTC_INIT + (
+    "@($global:pultMedia.GetSessions()|?{$_.GetPlaybackInfo().PlaybackStatus -eq 'Playing'}).Count"
+)
+
+
+def _smtc(command: str) -> int | None:
+    try:
+        out = _PS.run(command).strip()
+    except ControlError as e:  # і PowerShellDown
+        log("Медіасесії Windows:", e)
+        return None
+    return int(out) if out.isdigit() else None
 
 
 def _wait_foreground(hwnd, timeout: float = 0.3) -> bool:
@@ -586,6 +668,50 @@ class WindowsBackend(WinBrightness):
 
     def keep_awake(self, seconds: float) -> None:
         self._awake.extend(seconds)
+
+    def open_url(self, url: str, video: bool = False) -> dict:
+        """Посилання з телефона — новою вкладкою в браузері, де вже дивились YouTube (інакше — у браузері
+        за замовчуванням). Відео, що грало, — на паузу; вікно браузера — наперед."""
+        _smtc(SMTC_PAUSE)
+        windows = browser_windows()
+        before = {w[0]: w[2] for w in windows}
+        target = pick_browser(windows)
+        browser = exe = None
+        if target:
+            exe = target[1]
+            try:
+                subprocess.Popen([exe, url], close_fds=True)
+                browser = BROWSER_EXES[os.path.basename(exe).lower()]
+            except OSError as e:
+                log("Не вдалося запустити браузер:", e)
+                target = exe = None
+        if not target:
+            try:
+                os.startfile(url)
+            except OSError as e:
+                raise ControlError("Не вдалося відкрити браузер на ПК.") from e
+        log(f"Телефон надіслав посилання: відкриваю {url}" + (f" у {browser}" if browser else ""))
+        # нова вкладка — там, де змінився заголовок вікна (Chrome відкриває її в останньому активному вікні)
+        focused, playing = False, None
+        end = time.monotonic() + OPEN_WAIT
+        while time.monotonic() < end:
+            time.sleep(0.4)
+            if not focused:
+                fresh = [w for w in browser_windows() if before.get(w[0]) != w[2] and exe in (None, w[1])]
+                if fresh:
+                    with self._input_lock:
+                        focus(fresh[0][0])
+                    focused = True
+            if video:
+                n = _smtc(SMTC_PLAYING)
+                video = n is not None  # медіасесії недоступні — не знаємо, чи грає
+                playing = bool(n)
+            if focused and (not video or playing):
+                break
+        if not focused and target:
+            with self._input_lock:
+                focus(target[0])
+        return {"browser": browser, "playing": playing if video else None}
 
     def warnings(self) -> list[str]:
         return []

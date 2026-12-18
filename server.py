@@ -46,7 +46,8 @@ if sys.stderr is None:  # pythonw (фоновий запуск): консолі 
     sys.stderr = sys.stdout = open(HERE / "server.log", "w", encoding="utf-8", buffering=1)
 
 sys.path.insert(0, str(HERE))
-from controls import ACTIONS, VERSION, ControlError, log, make_backend, version_code  # noqa: E402
+from controls import (ACTIONS, VERSION, ControlError, log, make_backend, session_env, shared_url,  # noqa: E402
+                      version_code)
 from lamp import LampError, LampService  # noqa: E402
 from updater import Updater, UpdateError  # noqa: E402
 
@@ -445,26 +446,6 @@ class NetworkCheck:
 
 # ---------------------------------------------------------------- логіка
 
-SESSION_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
-                "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
-
-
-def session_env() -> dict:
-    """Оточення графічного сеансу Linux. Служба systemd --user стартує ще до того, як GNOME
-    передасть їй DISPLAY і WAYLAND_DISPLAY, тож беремо їх у systemd на момент запиту."""
-    env = dict(os.environ)
-    try:
-        out = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True,
-                             timeout=3).stdout
-    except (OSError, subprocess.SubprocessError):
-        return env
-    for line in out.splitlines():
-        name, sep, value = line.partition("=")
-        if sep and name in SESSION_VARS and not env.get(name) and not value.startswith("$'"):
-            env[name] = value
-    return env
-
-
 def open_on_screen(url: str) -> None:
     """Відкрити сторінку в браузері на екрані ПК."""
     if os.name == "nt":
@@ -596,6 +577,14 @@ class App:
                 display = data.get("display")
                 self.brightness.set(None if display is None else int(display), value)
                 return {}
+            if path == "/api/open":  # «Поділитися» на телефоні → нова вкладка в браузері на ПК
+                url = shared_url(data.get("url"))
+                try:
+                    self.backend.action("screen_on")  # хочуть дивитись — екран має світити
+                except ControlError as e:
+                    log("Не вдалося ввімкнути екран:", e)
+                result = self.backend.open_url(url, video=url.startswith("https://www.youtube.com/watch?"))
+                return {"url": url, **result}
             if path == "/api/sleep_timer":
                 self.sleep.start(max(0, min(int(data.get("minutes") or 0), 600)))
                 return {"sleep_in": self.sleep.remaining()}
