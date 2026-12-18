@@ -68,6 +68,8 @@ public class MainActivity extends Activity {
     private static final String SHARE_CATEGORY = "ua.pultpc.app.SHARE_PC";
     private static final String EXTRA_PC = "ua.pultpc.app.PC";
     private static final String EXTRA_SHORTCUT_ID = "android.intent.extra.shortcut.ID"; // Intent.EXTRA_SHORTCUT_ID
+    // так звався застосунок до 2.8: новий ставиться поруч, а старий варто видалити
+    private static final String OLD_PACKAGE = "ua.pultpc.app";
 
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private WebView web;
@@ -486,6 +488,7 @@ public class MainActivity extends Activity {
                     if (key != null && !key.isEmpty()) {
                         c.setRequestProperty("X-Key", key);
                     }
+                    c.setRequestProperty("X-Pult-App", getPackageName()); // ПК відрізнить новий застосунок від старого
                     if (body != null) {
                         byte[] b = body.getBytes(StandardCharsets.UTF_8);
                         c.setRequestMethod("POST");
@@ -514,6 +517,30 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String takeShared() {
             return shared.getAndSet(null);
+        }
+
+        /** Чи ще стоїть старий «Пульт ПК» (до 2.8). */
+        @JavascriptInterface
+        public boolean oldAppInstalled() {
+            try {
+                getPackageManager().getPackageInfo(OLD_PACKAGE, 0);
+                return true;
+            } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        /** Сторінка старого застосунку в налаштуваннях: там «Видалити». */
+        @JavascriptInterface
+        public void removeOldApp() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", OLD_PACKAGE, null)));
+                } catch (RuntimeException ignored) {
+                    // немає такого екрана
+                }
+            });
         }
 
         /** Список ПК [{id, name}] — для ярликів у «Поділитися» й у меню значка застосунку. */

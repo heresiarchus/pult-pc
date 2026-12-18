@@ -446,6 +446,12 @@ class NetworkCheck:
 
 # ---------------------------------------------------------------- логіка
 
+OLD_APP_NOTE = ("Є новий застосунок «Пульт ПК», зареєстрований у Google, а цей більше не оновлюватиметься. "
+                "Встанови новий один раз: відкрий на ПК сторінку з QR-кодом (Linux — ./start.sh, Windows — "
+                "Пуск → «Пульт ПК»), наведи на неї звичайну камеру телефона й у браузері натисни «Встановити». "
+                "Новий застосунок одразу знатиме цей ПК і сам запропонує видалити старий.")
+
+
 def open_on_screen(url: str) -> None:
     """Відкрити сторінку в браузері на екрані ПК."""
     if os.name == "nt":
@@ -528,7 +534,8 @@ class App:
     def urls(self) -> list[str]:
         return [f"http://{ip}:{self.port}/?k={self.key}" for ip in lan_ips()]
 
-    def state(self) -> dict:
+    def state(self, old_app: bool = False) -> dict:
+        """old_app — запит зі старого застосунку для Android (до 2.8, ua.pultpc.app)."""
         monitors: list[dict] = []
         reading = stale = False
         error = None
@@ -541,10 +548,17 @@ class App:
             error = str(e)
         except Exception as e:  # noqa: BLE001
             error = f"Не вдалося прочитати яскравість: {e or type(e).__name__}"
+        warnings = self.backend.warnings()
+        apk_code = version_code() if APK.is_file() else None  # застосунок, який роздає цей ПК
+        if old_app and apk_code:
+            # новий застосунок має іншу назву пакета: старий «оновитися» в нього не може, тож кнопки «Оновити»
+            # не показуємо, а пояснюємо, як поставити новий
+            warnings = [OLD_APP_NOTE, *warnings]
+            apk_code = None
         return {
             "ok": True,
             **self.hello(),
-            "warnings": self.backend.warnings(),
+            "warnings": warnings,
             "monitors": monitors,
             "monitors_pending": reading,
             "monitors_stale": stale,
@@ -553,7 +567,7 @@ class App:
             "platform": self.backend.name,
             "demo": self.backend.demo,
             "apk": APK.is_file(),
-            "apk_code": version_code() if APK.is_file() else None,  # застосунок, який роздає цей ПК
+            "apk_code": apk_code,
             "update": self.updater.info(),
             "lamps": self.lamps.states(),  # збережений стан; свіжий телефон дочитає з /api/lamp
         }
@@ -657,6 +671,10 @@ class Handler(BaseHTTPRequestHandler):
             self.app.on_remote()
         return ok
 
+    def _old_app(self) -> bool:
+        """Запит зі старого застосунку для Android (до 2.8): Java-запити без позначки X-Pult-App."""
+        return (self.headers.get("User-Agent") or "").startswith("Dalvik/") and not self.headers.get("X-Pult-App")
+
     def _is_local(self) -> bool:
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
@@ -706,7 +724,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/ping":  # швидка перевірка ключа: телефон додає ПК саме нею
                 return self._json(200, {"ok": True, **self.app.hello(), "sleep_in": self.app.sleep.remaining()})
             if url.path == "/api/state":
-                return self._json(200, self.app.state())
+                return self._json(200, self.app.state(old_app=self._old_app()))
             if url.path == "/api/peers":
                 return self._json(200, {"ok": True, "peers": self.app.discovery.scan()})
             if url.path == "/api/update":

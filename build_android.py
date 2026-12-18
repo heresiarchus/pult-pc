@@ -100,7 +100,7 @@ def main() -> int:
     run(tool(tools, "aapt2"), "compile", "--dir", SRC / "res", "-o", BUILD / "res.zip")
     run(tool(tools, "aapt2"), "link", "-I", android_jar, "--manifest", SRC / "AndroidManifest.xml",
         "--min-sdk-version", MIN_SDK, "--target-sdk-version", TARGET_SDK,
-        "--version-code", code, "--version-name", ver, "-A", BUILD / "assets",
+        "--version-code", code, "--version-name", ver, "-A", BUILD / "assets", "--custom-package", "ua.pultpc.app",
         "--java", BUILD / "gen", "-o", BUILD / "base.apk", BUILD / "res.zip")
     sources = [*SRC.rglob("*.java"), *(BUILD / "gen").rglob("*.java")]
     stubs = tools / "core-lambda-stubs.jar"  # LambdaMetafactory, якого немає в android.jar
