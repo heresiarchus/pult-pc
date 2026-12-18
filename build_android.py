@@ -93,6 +93,8 @@ def main() -> int:
         (BUILD / d).mkdir(parents=True)
     for name in WEB_ASSETS:
         shutil.copyfile(HERE / "web" / name, BUILD / "assets" / "web" / name)
+    if (SRC / "assets").is_dir():  # файл-підтвердження для Android Developer Console (див. README)
+        shutil.copytree(SRC / "assets", BUILD / "assets", dirs_exist_ok=True)
 
     print(f"Збираю «Пульт ПК» {ver} для Android (build-tools {tools.name})…")
     run(tool(tools, "aapt2"), "compile", "--dir", SRC / "res", "-o", BUILD / "res.zip")

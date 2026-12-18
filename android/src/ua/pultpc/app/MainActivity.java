@@ -5,7 +5,10 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.graphics.Insets;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,7 +43,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -59,6 +64,10 @@ public class MainActivity extends Activity {
     private static final int BG = 0xFF0E1014;
     private static final int MAX_RESPONSE = 1 << 20;
     private static final int REQ_CAMERA = 7;
+    // ПК у меню «Поділитися» (рядок угорі, де часті контакти) і в меню значка застосунку
+    private static final String SHARE_CATEGORY = "ua.pultpc.app.SHARE_PC";
+    private static final String EXTRA_PC = "ua.pultpc.app.PC";
+    private static final String EXTRA_SHORTCUT_ID = "android.intent.extra.shortcut.ID"; // Intent.EXTRA_SHORTCUT_ID
 
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private WebView web;
@@ -66,7 +75,7 @@ public class MainActivity extends Activity {
     private volatile boolean volumeKeys;
     private long lastVolume;
     private PermissionRequest pendingCamera; // сторінка просить камеру, а Android ще питає дозволу
-    // посилання з «Поділитися», яке сторінка ще не забрала
+    // що прийшло з «Поділитися» чи з ярлика ПК і ще не забрано сторінкою: JSON {text, pc}
     private final AtomicReference<String> shared = new AtomicReference<>();
 
     @Override
@@ -99,7 +108,7 @@ public class MainActivity extends Activity {
         // посилання з «Поділитися» сторінка забере, щойно завантажиться. Але не тоді, коли застосунок
         // відкрито з «Недавніх» чи відновлено системою: Android повторює той самий запит, а відео вже відкрито
         if (state == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
-            shared.set(sharedText(getIntent()));
+            shared.set(sharedJson(getIntent()));
         }
         web.loadUrl(pageUrl(pcs));
         if (SelfUpdate.ACTION_STATUS.equals(getIntent().getAction())) {
@@ -115,7 +124,7 @@ public class MainActivity extends Activity {
             return;
         }
         setIntent(intent);
-        String text = sharedText(intent);
+        String text = sharedJson(intent);
         if (text != null) {
             shared.set(text);
             web.evaluateJavascript("window.pultShared && pultShared()", null);
@@ -246,17 +255,75 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** «Поділитися» → «Відкрити на ПК»: текст із посиланням (YouTube додає до нього ще й назву відео). */
-    private static String sharedText(Intent intent) {
-        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) {
+    /**
+     * «Поділитися» → «Відкрити на ПК» чи на конкретний ПК з рядка вгорі: текст із посиланням (YouTube додає
+     * до нього ще й назву відео) і, якщо вибрано ПК, його id. Ярлик ПК з меню значка — лише id.
+     */
+    private static String sharedJson(Intent intent) {
+        if (intent == null) {
             return null;
         }
-        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-        if (text == null || text.length() == 0) {
+        String pc = null;
+        String text = null;
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            CharSequence t = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (t == null || t.length() == 0) {
+                return null;
+            }
+            text = t.length() > 4000 ? t.subSequence(0, 4000).toString() : t.toString();
+            String shortcut = intent.getStringExtra(EXTRA_SHORTCUT_ID);
+            if (shortcut != null && shortcut.startsWith("pc:")) {
+                pc = shortcut.substring(3);
+            }
+        } else if (Intent.ACTION_MAIN.equals(intent.getAction())) {
+            pc = intent.getStringExtra(EXTRA_PC);
+        }
+        if (text == null && pc == null) {
             return null;
         }
-        String s = text.toString();
-        return s.length() > 4000 ? s.substring(0, 4000) : s;
+        try {
+            return new JSONObject().put("text", text).put("pc", pc).toString();
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** Ярлики ПК: у «Поділитися» (Android 10+) і в меню, що з'являється, якщо втримати значок застосунку. */
+    private void setShortcuts(String json) {
+        if (Build.VERSION.SDK_INT < 25) {
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences("pult", MODE_PRIVATE);
+        if (json.equals(prefs.getString("shortcuts", null))) {
+            return; // нічого не змінилось
+        }
+        try {
+            ShortcutManager sm = getSystemService(ShortcutManager.class);
+            JSONArray list = new JSONArray(json);
+            List<ShortcutInfo> out = new ArrayList<>();
+            int max = sm.getMaxShortcutCountPerActivity();
+            for (int i = 0; i < list.length() && out.size() < max; i++) {
+                JSONObject pc = list.getJSONObject(i);
+                String name = pc.optString("name", "ПК");
+                Intent open = new Intent(Intent.ACTION_MAIN, null, this, MainActivity.class)
+                        .putExtra(EXTRA_PC, pc.getString("id"));
+                ShortcutInfo.Builder b = new ShortcutInfo.Builder(this, "pc:" + pc.getString("id"))
+                        .setShortLabel(name)
+                        .setLongLabel("Пульт: " + name)
+                        .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+                        .setIntent(open)
+                        .setCategories(Collections.singleton(SHARE_CATEGORY))
+                        .setRank(i);
+                if (Build.VERSION.SDK_INT >= 30) {
+                    b.setLongLived(true); // щоб Android запам'ятовував, як часто сюди діляться
+                }
+                out.add(b.build());
+            }
+            sm.setDynamicShortcuts(out);
+            prefs.edit().putString("shortcuts", json).apply();
+        } catch (JSONException | RuntimeException e) {
+            // Android може обмежити частоту змін ярликів — спробуємо наступного разу
+        }
     }
 
     private static String sha256(byte[] data) {
@@ -443,10 +510,31 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** Посилання з «Поділитися» (лише раз: друге звертання дає null). */
+        /** Що прийшло з «Поділитися» чи з ярлика ПК, JSON {text, pc} (лише раз: друге звертання дає null). */
         @JavascriptInterface
         public String takeShared() {
             return shared.getAndSet(null);
+        }
+
+        /** Список ПК [{id, name}] — для ярликів у «Поділитися» й у меню значка застосунку. */
+        @JavascriptInterface
+        public void setPcs(final String json) {
+            pool.execute(() -> setShortcuts(json));
+        }
+
+        /** Посилання відкрито на цьому ПК: Android піднімає ПК вище в рядку «Поділитися». */
+        @JavascriptInterface
+        public void sharedTo(final String pcId) {
+            if (Build.VERSION.SDK_INT < 25) {
+                return;
+            }
+            pool.execute(() -> {
+                try {
+                    getSystemService(ShortcutManager.class).reportShortcutUsed("pc:" + pcId);
+                } catch (RuntimeException ignored) {
+                    // немає такого ярлика
+                }
+            });
         }
 
         @JavascriptInterface

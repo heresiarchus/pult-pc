@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ярлики ПК, які застосунок додає сам (setShortcuts), з'являються в «Поділитися» для тексту й посилань -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="ua.pultpc.app.MainActivity">
+        <data android:mimeType="text/plain" />
+        <category android:name="ua.pultpc.app.SHARE_PC" />
+    </share-target>
+</shortcuts>

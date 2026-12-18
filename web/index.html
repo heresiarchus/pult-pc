@@ -630,6 +630,12 @@ let found = [];        // пульти в мережі, яких ще нема �
 function savePcs() {
   localStorage.setItem(LS_PCS, JSON.stringify(pcs));
   if (currentId) localStorage.setItem(LS_CUR, currentId); else localStorage.removeItem(LS_CUR);
+  syncShortcuts();
+}
+// застосунок: кожен ПК — окрема ціль у рядку «Поділитися» вгорі й ярлик у меню значка застосунку
+function syncShortcuts() {
+  if (!APP || !APP.setPcs) return;
+  try { APP.setPcs(JSON.stringify(pcs.map((p) => ({ id: p.id, name: p.alias || p.name || 'ПК' })))); } catch (e) { /* старий застосунок */ }
 }
 function current() {
   let pc = pcs.find((p) => p.id === currentId);
@@ -867,15 +873,26 @@ function shareNote(text) {
 async function openShared(text) {
   const m = String(text || '').match(URL_IN_TEXT);
   if (!m) { toast('Не бачу посилання. Поділись відео з YouTube або посиланням з браузера.', true); return; }
-  const pc = current();
+  let pc = current();
   if (!pc) { toast('Спершу додай комп’ютер: відскануй QR-код, який показує ПК', true); return; }
   const seq = ++shareSeq;
   shareNote('');
   showPane('yt', true);
   toast(`Відкриваю на «${label(pc)}»…`);
   try {
-    const r = await api('/api/open', { url: m[0].slice(0, 2000) }, 15000);
+    let r;
+    try {
+      r = await api('/api/open', { url: m[0].slice(0, 2000) }, 15000);
+    } catch (e) {
+      // вибрано ПК, який зараз не відповідає (скажімо, на цьому компі запущено іншу систему) — на той, що відповідає
+      if (e.kind !== 'off' && e.kind !== 'auth') throw e;
+      await autoSwitch(pc);
+      if (seq !== shareSeq || current() === pc) throw e;
+      pc = current();
+      r = await api('/api/open', { url: m[0].slice(0, 2000) }, 15000);
+    }
     if (seq !== shareSeq) return;
+    try { if (APP && APP.sharedTo) APP.sharedTo(pc.id); } catch (e) { /* старий застосунок */ }
     const where = r.browser ? ` у ${r.browser}` : '';
     if (r.playing === false) {
       toast(`Відкрито${where}, але відео ще не грає`);
@@ -892,11 +909,14 @@ async function openShared(text) {
     fail(e.message === 'Не знайдено' ? new Error(`Онови пульт на «${label(pc)}»: ця версія ще не вміє відкривати посилання`) : e);
   }
 }
-// застосунок: прийшло посилання з «Поділитися» (забираємо його самі — так воно не загубиться, поки сторінка вантажиться)
+// застосунок: прийшло посилання з «Поділитися» або вибрано ярлик ПК (забираємо самі — так нічого не загубиться,
+// поки сторінка вантажиться). pc — ПК, вибраний у рядку «Поділитися» чи в меню значка застосунку
 window.pultShared = () => {
-  let text = null;
-  try { text = APP && APP.takeShared ? APP.takeShared() : null; } catch (e) { /* старий застосунок */ }
-  if (text) openShared(text);
+  let d = null;
+  try { d = APP && APP.takeShared ? JSON.parse(APP.takeShared() || 'null') : null; } catch (e) { /* старий застосунок */ }
+  if (!d) return;
+  if (d.pc && d.pc !== currentId && pcs.some((p) => p.id === d.pc)) switchTo(d.pc);
+  if (d.text) openShared(d.text);
 };
 
 // ---------- кнопки дій
@@ -2429,7 +2449,8 @@ async function init() {
   }
   await refresh(true);
   if (fresh) offerMerge();
-  window.pultShared();  // застосунок відкрито через «Поділитися» → «Відкрити на ПК»
+  syncShortcuts();
+  window.pultShared();  // застосунок відкрито через «Поділитися» → «Відкрити на ПК» чи ярлик ПК
 }
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(true); });
