@@ -204,6 +204,7 @@ BUS_VIRTUAL = 0x06
 
 KEY_LEFTSHIFT = 42
 KEY_F, KEY_J, KEY_K, KEY_L, KEY_C, KEY_COMMA, KEY_DOT = 33, 36, 37, 38, 46, 51, 52
+KEY_N, KEY_P = 49, 25
 KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 113, 114, 115
 KEY_NEXTSONG, KEY_PLAYPAUSE, KEY_PREVIOUSSONG = 163, 164, 165
 
@@ -215,6 +216,8 @@ YT_KEYS = {
     "yt_back": (KEY_J, False), "yt_forward": (KEY_L, False), "yt_play": (KEY_K, False),
     "yt_fullscreen": (KEY_F, False), "yt_captions": (KEY_C, False),
     "yt_slower": (KEY_COMMA, True), "yt_faster": (KEY_DOT, True),
+    # лише для надісланого відео, що ще не грало (server.TAB_ACTIONS): Shift+N / Shift+P — наступне й попереднє
+    "yt_next": (KEY_N, True), "yt_prev": (KEY_P, True),
 }
 
 
@@ -765,6 +768,18 @@ class LinuxBackend(LinuxBrightness):
 
     def open_url(self, url: str, video: bool = False) -> dict:
         return open_url(url, video)
+
+    def media_playing(self) -> bool:
+        """Чи щось зараз грає (будь-який плеєр MPRIS)."""
+        return any(mpris_prop(p, "PlaybackStatus") == "Playing" for p in mpris_players())
+
+    def tab_key(self, name: str) -> None:
+        """Клавіша YouTube в активну вкладку браузера — навіть коли в браузері ще нічого не грало (і плеєра
+        MPRIS немає): так керуємо щойно надісланим відео."""
+        if not self.keyboard.available():
+            raise ControlError("немає доступу до віртуальної клавіатури")
+        key, shift = YT_KEYS[name]
+        self.keyboard.tap(key, shift=shift)
 
     def _youtube_key(self, name: str) -> None:
         if not any(_is_browser(p) for p in mpris_players()):

@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-VERSION = "2.9.1"
+VERSION = "2.9.2"
 
 # Найстаріший застосунок для Android, з яким працює сторінка пульта цієї версії (web/index.html).
 # Нову сторінку застосунок бере у свого ПК сам, без перевстановлення (android/…/PageUpdate.java), тож новий
@@ -267,6 +267,12 @@ class DemoBackend:
     def open_url(self, url: str, video: bool = False) -> dict:
         log(f"[демо] відкрити в браузері: {url}")
         return {"browser": None, "playing": None}
+
+    def media_playing(self) -> bool:
+        return False
+
+    def tab_key(self, name: str) -> None:
+        log(f"[демо] клавіша в новій вкладці: {name}")
 
 
 def make_backend(demo: bool = False):

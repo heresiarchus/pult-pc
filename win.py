@@ -117,6 +117,9 @@ YT_KEYS = {
     "yt_captions": (ord("C"), False),
     "yt_slower": (0xBC, True),         # Shift + ,  →  «<»
     "yt_faster": (0xBE, True),         # Shift + .  →  «>»
+    # лише для надісланого відео, що ще не грало (server.TAB_ACTIONS)
+    "yt_next": (ord("N"), True),       # Shift + N — наступне відео
+    "yt_prev": (ord("P"), True),       # Shift + P — попереднє (у списку)
 }
 
 
@@ -715,6 +718,14 @@ class WindowsBackend(WinBrightness):
 
     def warnings(self) -> list[str]:
         return []
+
+    def media_playing(self) -> bool:
+        """Чи щось зараз грає (медіасесії Windows)."""
+        return bool(_smtc(SMTC_PLAYING))
+
+    def tab_key(self, name: str) -> None:
+        """Клавіша YouTube у вікно браузера з YouTube (там активна вкладка з щойно надісланим відео)."""
+        self.action(name)
 
     def action(self, name: str, times: int = 1) -> None:
         with self._input_lock:
