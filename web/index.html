@@ -510,6 +510,7 @@
   <p>На телефоні ще стоїть старий «Пульт ПК». Він більше не оновлюватиметься, а цей має все те саме, тож старий можна видалити.</p>
   <div class="merge-actions"><button class="btn" id="oldAppRemove">Видалити старий</button></div>
 </div>
+<div id="tileOffer" class="banner info" hidden></div>
 <div id="updateBox" class="banner info" hidden></div>
 <div id="warn" class="banner" hidden></div>
 <div id="shareNote" class="share-note" hidden>
@@ -917,10 +918,13 @@ function savePcs() {
   if (currentId) localStorage.setItem(LS_CUR, currentId); else localStorage.removeItem(LS_CUR);
   syncShortcuts();
 }
-// застосунок: кожен ПК — окрема ціль у рядку «Поділитися» вгорі й ярлик у меню значка застосунку
+// застосунок: кожен ПК — окрема ціль у рядку «Поділитися» вгорі й ярлик у меню значка застосунку; адреси й ключі —
+// для кнопки «На ПК» у шторці (застосунок надсилає посилання сам, не відкриваючи пульта), cur — поточний ПК
 function syncShortcuts() {
   if (!APP || !APP.setPcs) return;
-  try { APP.setPcs(JSON.stringify(pcs.map((p) => ({ id: p.id, name: p.alias || p.name || 'ПК' })))); } catch (e) { /* старий застосунок */ }
+  const cur = current();
+  const list = pcs.map((p) => ({ id: p.id, name: label(p), base: p.base, key: p.key, cur: p === cur }));
+  try { APP.setPcs(JSON.stringify(list)); } catch (e) { /* старий застосунок */ }
 }
 function current() {
   let pc = pcs.find((p) => p.id === currentId);
@@ -2448,6 +2452,45 @@ function renderOldApp() {
 }
 $('#oldAppRemove').addEventListener('click', () => { try { APP.removeOldApp(); } catch (e) { /* немає */ } });
 
+// ---------- кнопка «На ПК» у шторці (застосунок 2.10+): скопіював посилання в YouTube — і одразу на ПК
+const LS_TILE = 'pcremote.tileOffer';
+function tileState() {
+  try { return APP && APP.tileState ? APP.tileState() : ''; } catch (e) { return ''; }
+}
+const TILE_HOW = 'У YouTube «Поділитися» → «Копіювати посилання», потягни шторку й тисни «На ПК»: '
+  + 'відео відкриється на ПК, а ти лишишся в YouTube.';
+const TILE_MANUAL = 'Додай її сам: потягни шторку вниз двічі, натисни ✎ (олівець) і перетягни «На ПК» до інших кнопок.';
+function renderTileOffer(manual) {
+  const box = $('#tileOffer');
+  const st = tileState();
+  if (!st || st === 'added' || !pcs.length || (!manual && localStorage.getItem(LS_TILE) === 'no')) {
+    box.hidden = true;
+    return;
+  }
+  const items = [make('p', '', 'Нове: кнопка «На ПК» у шторці. ' + TILE_HOW)];
+  const actions = make('div', 'merge-actions');
+  if (st === 'ask' && !manual) {
+    actions.append(actionButton('Додати в шторку', () => { try { APP.addTile(); } catch (e) { renderTileOffer(true); } }));
+    actions.append(actionButton('Не треба', () => { localStorage.setItem(LS_TILE, 'no'); box.hidden = true; }, true));
+  } else {
+    items.push(make('p', 'note', TILE_MANUAL));
+    actions.append(actionButton('Зрозуміло', () => { localStorage.setItem(LS_TILE, 'no'); box.hidden = true; }));
+  }
+  items.push(actions);
+  box.replaceChildren(...items);
+  box.hidden = false;
+}
+// відповідь Android на «Додати в шторку»
+window.__pultTile = (result) => {
+  if (result === 'added' || result === 'already') {
+    $('#tileOffer').hidden = true;
+    toast(result === 'added' ? 'Готово: «На ПК» тепер у шторці' : '«На ПК» уже є в шторці');
+    renderVersions();
+  } else if (result === 'manual' || result === 'error') {
+    renderTileOffer(true);  // Android більше не питає (чи не вміє) — як додати вручну
+  }
+};
+
 // ---------- застосунок для Android: пропонуємо в браузері на Android
 function renderAppOffer(apkAvailable) {
   const box = $('#appOffer');
@@ -2639,6 +2682,18 @@ function renderVersions() {
       + (appUpdate(s) ? ` · є ${codeToVersion(s.apk_code)}` : ''));
   }
   const items = lines.map((l) => make('p', '', l));
+  const tile = tileState();
+  if (tile && tile !== 'added') {
+    const b = make('button', 'link-btn', 'Кнопка «На ПК» у шторці');
+    b.addEventListener('click', () => {
+      closeSheet();
+      localStorage.removeItem(LS_TILE);
+      renderTileOffer(tile !== 'ask');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (tile === 'ask') { try { APP.addTile(); } catch (e) { renderTileOffer(true); } }
+    });
+    items.push(b);
+  }
   if (pc && s && s.update) {
     const b = make('button', 'link-btn', 'Перевірити оновлення');
     b.addEventListener('click', () => checkUpdates((busy) => {
@@ -3438,10 +3493,11 @@ async function init() {
   if (fresh) offerMerge();
   syncShortcuts();
   renderOldApp();
+  renderTileOffer();
   window.pultShared();  // застосунок відкрито через «Поділитися» → «Відкрити на ПК» чи ярлик ПК
 }
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(true); renderOldApp(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(true); renderOldApp(); renderTileOffer(); } });
 setInterval(ping, 10000);
 init();
 </script>

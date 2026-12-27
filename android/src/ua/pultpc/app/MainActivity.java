@@ -2,6 +2,8 @@ package ua.pultpc.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.StatusBarManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -34,13 +36,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -64,8 +62,9 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String ORIGIN = "https://" + HOST;
     private static final int BG = 0xFF0E1014;
-    private static final int MAX_RESPONSE = 1 << 20;
     private static final int REQ_CAMERA = 7;
+    static final String PREFS = "pult";
+    static final String PREF_PCS = "pcs"; // список ПК від сторінки, з адресами й ключами: для кнопки «На ПК» у шторці
     // ПК у меню «Поділитися» (рядок угорі, де часті контакти) і в меню значка застосунку
     private static final String SHARE_CATEGORY = "ua.pultpc.app.SHARE_PC";
     private static final String EXTRA_PC = "ua.pultpc.app.PC";
@@ -294,18 +293,32 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Список ПК від сторінки: для кнопки «На ПК» у шторці (ToPc) і для ярликів ПК. */
+    private void savePcs(String json) {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (!json.equals(prefs.getString(PREF_PCS, null))) {
+            prefs.edit().putString(PREF_PCS, json).apply();
+        }
+        setShortcuts(prefs, json);
+    }
+
     /** Ярлики ПК: у «Поділитися» (Android 10+) і в меню, що з'являється, якщо втримати значок застосунку. */
-    private void setShortcuts(String json) {
+    private void setShortcuts(SharedPreferences prefs, String json) {
         if (Build.VERSION.SDK_INT < 25) {
             return;
         }
-        SharedPreferences prefs = getSharedPreferences("pult", MODE_PRIVATE);
-        if (json.equals(prefs.getString("shortcuts", null))) {
-            return; // нічого не змінилось
-        }
         try {
-            ShortcutManager sm = getSystemService(ShortcutManager.class);
             JSONArray list = new JSONArray(json);
+            // ярлики залежать лише від id і назв: нова адреса чи ключ ПК їх не чіпає (Android обмежує частоту змін)
+            StringBuilder sig = new StringBuilder();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject pc = list.getJSONObject(i);
+                sig.append(pc.getString("id")).append('\n').append(pc.optString("name", "ПК")).append('\n');
+            }
+            if (sig.toString().equals(prefs.getString("shortcuts", null))) {
+                return; // нічого не змінилось
+            }
+            ShortcutManager sm = getSystemService(ShortcutManager.class);
             List<ShortcutInfo> out = new ArrayList<>();
             int max = sm.getMaxShortcutCountPerActivity();
             for (int i = 0; i < list.length() && out.size() < max; i++) {
@@ -326,7 +339,7 @@ public class MainActivity extends Activity {
                 out.add(b.build());
             }
             sm.setDynamicShortcuts(out);
-            prefs.edit().putString("shortcuts", json).apply();
+            prefs.edit().putString("shortcuts", sig.toString()).apply();
         } catch (JSONException | RuntimeException e) {
             // Android може обмежити частоту змін ярликів — спробуємо наступного разу
         }
@@ -480,44 +493,15 @@ public class MainActivity extends Activity {
         public void request(final String id, final String url, final String key, final String body,
                             final int timeoutMs) {
             pool.execute(() -> {
-                int status = 0;
+                int status;
                 String text;
-                HttpURLConnection c = null;
                 try {
-                    Uri u = Uri.parse(url);
-                    String path = u.getPath();
-                    if (!"http".equals(u.getScheme()) || path == null || !path.startsWith("/api/")) {
-                        throw new IOException("Некоректна адреса");
-                    }
-                    int timeout = Math.max(1000, Math.min(timeoutMs, 30000));
-                    c = (HttpURLConnection) new URL(url).openConnection();
-                    c.setConnectTimeout(Math.min(timeout, 5000));
-                    c.setReadTimeout(timeout);
-                    c.setUseCaches(false);
-                    c.setInstanceFollowRedirects(false);
-                    if (key != null && !key.isEmpty()) {
-                        c.setRequestProperty("X-Key", key);
-                    }
-                    c.setRequestProperty("X-Pult-App", getPackageName()); // ПК відрізнить новий застосунок від старого
-                    if (body != null) {
-                        byte[] b = body.getBytes(StandardCharsets.UTF_8);
-                        c.setRequestMethod("POST");
-                        c.setDoOutput(true);
-                        c.setRequestProperty("Content-Type", "application/json");
-                        c.setFixedLengthStreamingMode(b.length);
-                        try (OutputStream out = c.getOutputStream()) {
-                            out.write(b);
-                        }
-                    }
-                    status = c.getResponseCode();
-                    InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
-                    text = in == null ? "" : readAll(in);
+                    PcHttp.Response r = PcHttp.request(url, key, body, timeoutMs, getPackageName());
+                    status = r.status;
+                    text = r.text;
                 } catch (Exception e) {
                     status = 0;
                     text = String.valueOf(e.getMessage());
-                    if (c != null) {
-                        c.disconnect(); // при успіху з'єднання лишається відкритим для наступних натискань
-                    }
                 }
                 reply(id, status, text);
             });
@@ -553,10 +537,31 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** Список ПК [{id, name}] — для ярликів у «Поділитися» й у меню значка застосунку. */
+        /**
+         * Список ПК [{id, name, base, key, cur}] — для кнопки «На ПК» у шторці, ярликів у «Поділитися» й у меню
+         * значка застосунку (сторінки до 2.10 давали лише id і назву).
+         */
         @JavascriptInterface
         public void setPcs(final String json) {
-            pool.execute(() -> setShortcuts(json));
+            pool.execute(() -> savePcs(json));
+        }
+
+        /**
+         * Кнопка «На ПК» у шторці: "added" — уже є, "ask" — можна попросити Android додати її (Android 13+),
+         * "manual" — лише вручну (старіший Android).
+         */
+        @JavascriptInterface
+        public String tileState() {
+            if (ToPcTile.isAdded(MainActivity.this)) {
+                return "added";
+            }
+            return Build.VERSION.SDK_INT >= 33 ? "ask" : "manual";
+        }
+
+        /** Попросити Android додати кнопку «На ПК» у шторку. Відповідь — __pultTile("added"|"already"|"no"|"manual"|"error"). */
+        @JavascriptInterface
+        public void addTile() {
+            runOnUiThread(MainActivity.this::requestTile);
         }
 
         /** Посилання відкрито на цьому ПК: Android піднімає ПК вище в рядку «Поділитися». */
@@ -629,6 +634,44 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void requestTile() {
+        if (Build.VERSION.SDK_INT < 33) {
+            postTile("manual");
+            return;
+        }
+        try {
+            StatusBarManager bar = getSystemService(StatusBarManager.class);
+            bar.requestAddTileService(new ComponentName(this, ToPcTile.class), getString(R.string.tile_label),
+                    Icon.createWithResource(this, R.drawable.ic_tile), getMainExecutor(), result -> {
+                        String state;
+                        if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
+                            state = "added";
+                        } else if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
+                            state = "already";
+                        } else if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED) {
+                            state = "no";
+                        } else {
+                            state = "error"; // скажімо, людина вже кілька разів відмовилась — Android більше не питає
+                        }
+                        if (state.equals("added") || state.equals("already")) {
+                            ToPcTile.setAdded(this, true);
+                        }
+                        postTile(state);
+                    });
+        } catch (RuntimeException e) {
+            postTile("error");
+        }
+    }
+
+    private void postTile(String state) {
+        final String js = "window.__pultTile && __pultTile(" + JSONObject.quote(state) + ")";
+        runOnUiThread(() -> {
+            if (!isDestroyed()) {
+                web.evaluateJavascript(js, null);
+            }
+        });
+    }
+
     private void postPage(String state, String detail) {
         final String js = "window.__pultPage && __pultPage(" + JSONObject.quote(state) + "," + JSONObject.quote(detail) + ")";
         runOnUiThread(() -> {
@@ -658,18 +701,4 @@ public class MainActivity extends Activity {
         });
     }
 
-    private static String readAll(InputStream in) throws IOException {
-        try (InputStream input = in) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = input.read(buf)) > 0) {
-                if (out.size() + n > MAX_RESPONSE) {
-                    throw new IOException("Завелика відповідь");
-                }
-                out.write(buf, 0, n);
-            }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
-        }
-    }
 }

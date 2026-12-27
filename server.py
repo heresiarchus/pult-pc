@@ -67,6 +67,9 @@ APK = WEB / "pult.apk"  # застосунок для Android (build_android.py)
 TAB_ACTIONS = {"media_play_pause": "yt_play", "yt_play": "yt_play", "yt_back": "yt_back", "yt_forward": "yt_forward",
                "media_next": "yt_next", "media_prev": "yt_prev"}
 SHARED_TTL = 3600  # с: довше вважати надіслане відео «новим» не варто — людина вже могла взятися за інше
+# «wait»: false у /api/open (кнопка «На ПК» у шторці телефона): відповідаємо, щойно браузер запущено, не чекаючи,
+# чи заграло відео. Довше за стільки секунд не чекаємо й запуску (на Windows перший виклик медіасесій повільний)
+QUICK_OPEN_S = 6.0
 PAGE_SIG = WEB / "page-sig.json"  # підпис сторінки пульта ключем застосунку (build_android.py)
 
 
@@ -567,6 +570,7 @@ class App:
         self.restart_requested = False
         self.phone_seen: float | None = None  # коли телефон востаннє звертався до пульта
         self._shared_until = 0.0              # до коли медіакнопки керують надісланим відео клавішами (TAB_ACTIONS)
+        self._open_seq = 0                    # яке надіслане посилання останнє (відкриття можуть перекриватися)
         self._qr_shown = -1e9                 # коли востаннє показували QR-код на прохання телефона
         minutes = cfg.get("keep_awake_minutes", 30)
         self.keep_awake_s = max(0, min(int(minutes), 24 * 60)) * 60 if isinstance(minutes, int) else 1800
@@ -658,6 +662,55 @@ class App:
             "lamps": self.lamps.states(),  # збережений стан; свіжий телефон дочитає з /api/lamp
         }
 
+    def _open(self, url: str, wait: bool) -> dict:
+        """Відкрити посилання в браузері ПК. wait=False — відповісти, щойно браузер запущено: чи заграло відео,
+        тоді не знаємо, і ▶ до його першого запуску йде клавішею в нову вкладку (TAB_ACTIONS)."""
+        video = url.startswith("https://www.youtube.com/watch?")
+        self._open_seq += 1
+        seq = self._open_seq
+        # ще поки браузер відкриває відео (і ми чекаємо, чи заграє), ▶ на телефоні — уже для нього
+        self._shared_until = time.monotonic() + SHARED_TTL if video else 0.0
+
+        def finish(result: dict | None) -> None:
+            # заграло саме (чи не знаємо) — медіакнопки вже його; не вийшло — теж як завжди
+            if seq == self._open_seq and (result is None or result.get("playing") is not False):
+                self._shared_until = 0.0
+
+        if wait:
+            try:
+                result = self.backend.open_url(url, video=video)
+            except BaseException:
+                finish(None)
+                raise
+            finish(result)
+            return result
+
+        started = threading.Event()
+        box: dict = {}
+
+        def launched(browser: str | None) -> None:
+            box["browser"] = browser
+            started.set()
+
+        def run() -> None:
+            try:
+                box["result"] = self.backend.open_url(url, video=video, launched=launched)
+            except BaseException as e:
+                box["error"] = e
+                if started.is_set():  # телефонові вже відповіли — лишається тільки записати
+                    log("Не вдалося відкрити посилання:", e)
+            finally:
+                finish(box.get("result"))
+                started.set()
+
+        threading.Thread(target=run, name="open-url", daemon=True).start()
+        started.wait(QUICK_OPEN_S)
+        if "error" in box:
+            raise box["error"]
+        if "result" in box:
+            return box["result"]
+        return {"browser": box.get("browser"), "playing": None}
+
     def _tab_action(self, name: str) -> bool:
         """Надіслане відео ще не грало: кнопка йде клавішею в його вкладку (див. TAB_ACTIONS). False — як завжди."""
         tab_key = getattr(self.backend, "tab_key", None)
@@ -719,17 +772,7 @@ class App:
                     self.backend.action("screen_on")  # хочуть дивитись — екран має світити
                 except ControlError as e:
                     log("Не вдалося ввімкнути екран:", e)
-                video = url.startswith("https://www.youtube.com/watch?")
-                # ще поки браузер відкриває відео (і ми чекаємо, чи заграє), ▶ на телефоні — уже для нього
-                self._shared_until = time.monotonic() + SHARED_TTL if video else 0.0
-                try:
-                    result = self.backend.open_url(url, video=video)
-                except BaseException:
-                    self._shared_until = 0.0
-                    raise
-                if result.get("playing") is not False:  # заграло саме (чи не знаємо) — медіакнопки вже його
-                    self._shared_until = 0.0
-                return {"url": url, **result}
+                return {"url": url, **self._open(url, wait=data.get("wait") is not False)}
             if path == "/api/sleep_timer":
                 self.sleep.start(max(0, min(int(data.get("minutes") or 0), 600)))
                 return {"sleep_in": self.sleep.remaining()}

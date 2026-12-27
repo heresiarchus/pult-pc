@@ -7,4 +7,11 @@
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
+    <!-- невидимий екран за кнопкою «На ПК» у шторці (ClipActivity): лише щоб прочитати буфер обміну -->
+    <style name="Theme.Pult.Clip" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
 </resources>

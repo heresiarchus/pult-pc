@@ -158,10 +158,10 @@ def launch(cmd: list[str], env: dict) -> bool:
     return True
 
 
-def open_url(url: str, video: bool) -> dict:
+def open_url(url: str, video: bool, launched=None) -> dict:
     """Відкрити посилання новою вкладкою. Відео, що грало, — на паузу. Браузер — той, де вже дивились
     відео (Firefox чи Chrome), інакше — браузер за замовчуванням. Для відео ще й чекаємо, чи воно заграло:
-    Firefox без дозволу на автовідтворення лишає його на паузі."""
+    Firefox без дозволу на автовідтворення лишає його на паузі. launched(назва браузера) — щойно браузер запущено."""
     try:
         players = mpris_pids()
     except ControlError:  # немає busctl (systemd): просто браузер за замовчуванням
@@ -185,6 +185,8 @@ def open_url(url: str, video: bool) -> dict:
         if not any(launch([*cmd, url], env) for cmd in (["gio", "open"], ["xdg-open"])):
             raise ControlError("Не вдалося відкрити браузер на ПК.")
     log(f"Телефон надіслав посилання: відкриваю {url}" + (f" у {browser}" if browser else ""))
+    if launched:
+        launched(browser)
     if not video:  # не відео або не бачимо плеєрів — не чекаємо
         return {"browser": browser, "playing": None}
     end = time.monotonic() + OPEN_WAIT
@@ -766,8 +768,8 @@ class LinuxBackend(LinuxBrightness):
         else:
             raise ControlError("Невідома дія")
 
-    def open_url(self, url: str, video: bool = False) -> dict:
-        return open_url(url, video)
+    def open_url(self, url: str, video: bool = False, launched=None) -> dict:
+        return open_url(url, video, launched)
 
     def media_playing(self) -> bool:
         """Чи щось зараз грає (будь-який плеєр MPRIS)."""

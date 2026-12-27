@@ -672,9 +672,10 @@ class WindowsBackend(WinBrightness):
     def keep_awake(self, seconds: float) -> None:
         self._awake.extend(seconds)
 
-    def open_url(self, url: str, video: bool = False) -> dict:
+    def open_url(self, url: str, video: bool = False, launched=None) -> dict:
         """Посилання з телефона — новою вкладкою в браузері, де вже дивились YouTube (інакше — у браузері
-        за замовчуванням). Відео, що грало, — на паузу; вікно браузера — наперед."""
+        за замовчуванням). Відео, що грало, — на паузу; вікно браузера — наперед.
+        launched(назва браузера) — щойно браузер запущено."""
         _smtc(SMTC_PAUSE)
         windows = browser_windows()
         before = {w[0]: w[2] for w in windows}
@@ -694,6 +695,8 @@ class WindowsBackend(WinBrightness):
             except OSError as e:
                 raise ControlError("Не вдалося відкрити браузер на ПК.") from e
         log(f"Телефон надіслав посилання: відкриваю {url}" + (f" у {browser}" if browser else ""))
+        if launched:
+            launched(browser)
         # нова вкладка — там, де змінився заголовок вікна (Chrome відкриває її в останньому активному вікні)
         focused, playing = False, None
         end = time.monotonic() + OPEN_WAIT

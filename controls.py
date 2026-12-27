@@ -14,13 +14,13 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-VERSION = "2.9.2"
+VERSION = "2.10"
 
 # Найстаріший застосунок для Android, з яким працює сторінка пульта цієї версії (web/index.html).
 # Нову сторінку застосунок бере у свого ПК сам, без перевстановлення (android/…/PageUpdate.java), тож новий
 # APK ставити треба, лише коли змінився сам застосунок (android/, jsqr.js) або сторінці потрібне те, чого
 # старіший застосунок не вміє. Тоді підніми APP_NEEDED до VERSION: телефон запропонує оновити застосунок.
-APP_NEEDED = "2.9.1"
+APP_NEEDED = "2.10"
 
 # Звідки пульт бере оновлення: розділ Releases цього репозиторію на GitHub (див. updater.py).
 UPDATE_REPO = "heresiarchus/pult-pc"
@@ -264,8 +264,10 @@ class DemoBackend:
     def action(self, name: str, times: int = 1) -> None:
         log(f"[демо] дія: {name}" + (f" ×{times}" if times > 1 else ""))
 
-    def open_url(self, url: str, video: bool = False) -> dict:
+    def open_url(self, url: str, video: bool = False, launched=None) -> dict:
         log(f"[демо] відкрити в браузері: {url}")
+        if launched:
+            launched(None)
         return {"browser": None, "playing": None}
 
     def media_playing(self) -> bool:

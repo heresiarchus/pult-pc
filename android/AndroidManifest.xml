@@ -49,5 +49,27 @@
             <!-- ПК з пульта — окремими цілями в рядку «Поділитися» вгорі (Android 10+), див. setShortcuts -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- кнопка «На ПК» у шторці: скопійоване посилання — на ПК, не виходячи з YouTube -->
+        <service
+            android:name="ua.pultpc.app.ToPcTile"
+            android:exported="true"
+            android:label="@string/tile_label"
+            android:icon="@drawable/ic_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="false" />
+        </service>
+        <!-- невидимий: на мить, щоб прочитати буфер обміну (Android 10+ дає це лише застосунку на екрані) -->
+        <activity
+            android:name="ua.pultpc.app.ClipActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Pult.Clip"
+            android:taskAffinity="io.github.heresiarchus.pultpc.clip"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleInstance" />
     </application>
 </manifest>
