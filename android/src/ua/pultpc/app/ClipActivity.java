@@ -24,7 +24,8 @@ import java.util.List;
 public class ClipActivity extends Activity {
     private static final long REPEAT_MS = 20000; // те саме посилання вдруге за 20 с — випадкове друге натискання
     private static final long FOCUS_WAIT_MS = 3000;
-    private static final long ANSWER_WAIT_MS = 8000;  // довше не тримаємося: відповідь, якщо буде, — уже у фоні
+    // довше не тримаємося: відповідь, якщо буде, — уже у фоні. З запасом на пошук ПК у мережі, коли той змінив адресу
+    private static final long ANSWER_WAIT_MS = 14000;
     private static Toast shown;                 // попереднє повідомлення ховаємо, щоб не стояли в черзі
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -87,7 +88,13 @@ public class ClipActivity extends Activity {
         new Thread(() -> {
             String message;
             try {
-                message = ToPc.open(pcs, url, pkg).message();
+                message = ToPc.open(pcs, url, pkg, (moved) -> {
+                    // роутер видав ПК нову адресу: запам'ятати, щоб наступного разу не шукати
+                    String json = ToPc.withBases(prefs.getString(MainActivity.PREF_PCS, null), moved);
+                    if (json != null) {
+                        prefs.edit().putString(MainActivity.PREF_PCS, json).apply();
+                    }
+                }).message();
             } catch (ToPc.Failure e) {
                 message = e.getMessage();
                 prefs.edit().remove("tile_url").apply(); // не вийшло — повторне натискання надішле знову

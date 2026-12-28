@@ -511,6 +511,7 @@
   <div class="merge-actions"><button class="btn" id="oldAppRemove">Видалити старий</button></div>
 </div>
 <div id="tileOffer" class="banner info" hidden></div>
+<div id="autoOffer" class="banner info" hidden></div>
 <div id="updateBox" class="banner info" hidden></div>
 <div id="warn" class="banner" hidden></div>
 <div id="shareNote" class="share-note" hidden>
@@ -2059,6 +2060,7 @@ async function refresh(allowSwitch) {
     showBanner('');
     renderAppOffer(!!s.apk);
     renderWarnings(s.warnings);
+    renderAutostart(s);
     clearTimeout(monitorsRetry);
     if (s.monitors_pending) {  // ПК щойно запустився й ще читає яскравість — перепитаємо
       monitorsNote(hint('Читаю яскравість моніторів…'));
@@ -2086,13 +2088,91 @@ async function refresh(allowSwitch) {
       if (st === 'ok') showBanner(`Ключ для «${label(pc)}» не підходить. Відскануй QR-код на цьому ПК ще раз.`);
     }
     const st = status[pc.id];
-    monitorsNote(hint(st === 'other' ? `Зараз на цьому ПК увімкнено «${otherName[pc.id]}».`
-      : st === 'off' ? 'ПК не відповідає.' : e.message, true));
     renderPower([]);
     renderWarnings([]);
+    renderAutostart(null);
     setTimer(null);
+    if ((st === 'off' || st === 'other') && canDiscover()) {
+      monitorsNote(hint(`Шукаю «${label(pc)}» у мережі…`));
+      if (await findMoved(pc, allowSwitch) || seq !== refreshSeq) return;
+    }
+    monitorsNote(hint(st === 'other' ? `Зараз на цьому ПК увімкнено «${otherName[pc.id]}».`
+      : st === 'off' ? 'ПК не відповідає.' : e.message, true));
     if (allowSwitch && st !== 'ok') await autoSwitch(pc);
   }
+}
+
+// ---------- ПК змінив адресу: роутер видав іншу (після перезапуску, а на компі з Windows і Linux у кожної
+// системи часто своя). Застосунок шукає пульти в Wi-Fi сам, тож QR-код удруге сканувати не треба.
+const DISCOVER_TTL = 15000;  // частіше не шукаємо: повертаємо знайдене минулого разу
+let discovering = null;
+let discovered = { at: 0, peers: [] };
+const canDiscover = () => !!(APP && typeof APP.discover === 'function');
+function discover(force) {
+  if (!canDiscover()) return Promise.resolve([]);
+  if (discovering) return discovering;
+  if (!force && Date.now() - discovered.at < DISCOVER_TTL) return Promise.resolve(discovered.peers);
+  discovering = new Promise((resolve) => {
+    const id = String(++appSeq);
+    appWaiters[id] = (st, text) => {
+      let list = [];
+      try { list = JSON.parse(text); } catch (e) { /* порожньо */ }
+      resolve(Array.isArray(list) ? list : []);
+    };
+    try {
+      APP.discover(id, JSON.stringify(pcs.map((p) => ({ id: p.id, base: p.base }))));
+    } catch (e) {
+      delete appWaiters[id];
+      resolve([]);
+    }
+  }).then((list) => {
+    const peers = list.filter((p) => p && typeof p.id === 'string' && p.id && typeof p.base === 'string'
+      && /^http:\/\/[\w.\-:]+$/.test(p.base)).map((p) => ({
+      id: p.id.slice(0, 16), name: String(p.name || '').slice(0, 40), os: String(p.os || '').slice(0, 10), base: p.base,
+    }));
+    discovered = { at: Date.now(), peers };
+    discovering = null;
+    return peers;
+  });
+  return discovering;
+}
+// знайдені в мережі: знайомим ПК — нові адреси, незнайомі — у список «Знайдено в мережі». Повертає тих, хто переїхав
+function relocate(peers) {
+  const moved = [];
+  for (const peer of peers) {
+    const known = pcs.find((p) => p.id === peer.id);
+    if (!known) continue;
+    status[known.id] = 'ok';
+    if (known.base !== peer.base && validPc({ ...known, base: peer.base })) {
+      known.base = peer.base;
+      moved.push(known);
+    }
+  }
+  if (moved.length) savePcs();  // запам'ятали нову адресу
+  const fresh = peers.filter((peer) => !pcs.some((p) => p.id === peer.id));
+  found = [...found.filter((f) => !fresh.some((n) => n.id === f.id) && !pcs.some((p) => p.id === f.id)), ...fresh];
+  return moved;
+}
+// поточний ПК не відповідає: знайти його за новою адресою чи перемкнути на той, що ввімкнений (інша система)
+async function findMoved(pc, allowSwitch) {
+  const was = status[pc.id];
+  const peers = await discover();
+  const moved = relocate(peers);
+  if (!moved.includes(pc)) status[pc.id] = was;  // озвався на пошук, але за тією самою адресою не відповідає
+  renderSheet();
+  renderHeader();
+  if (currentId !== pc.id) return true;  // тим часом перемкнули вручну
+  if (moved.includes(pc)) {
+    toast(`Знайшов «${label(pc)}» за новою адресою`);
+    await refresh(false);
+    return true;
+  }
+  if (!allowSwitch) return false;
+  const alive = pcs.find((p) => p.id !== pc.id && peers.some((q) => q.id === p.id));
+  if (!alive) return false;
+  switchTo(alive.id);
+  toast(`«${label(pc)}» не відповідає, тож перемкнув на «${label(alive)}»`);
+  return true;
 }
 
 // поточний ПК не відповідає — перейти на інший, який зараз увімкнений
@@ -2210,19 +2290,18 @@ async function scanAll() {
     status[p.id] = await probe(p);
     renderSheet();
   }));
+  if (canDiscover() && pcs.some((p) => status[p.id] !== 'ok')) {
+    // хтось мовчить — може, змінив адресу: застосунок знайде й ті ПК, яких не бачить жоден інший
+    const moved = relocate(await discover(Date.now() - discovered.at > 5000));
+    renderSheet();
+    renderHeader();
+    if (moved.some((p) => p.id === currentId)) refresh(false);
+  }
   const via = [current(), ...pcs].find((p) => p && status[p.id] === 'ok');
   if (!via) return;
   try {
     const { peers } = await call(via, '/api/peers', undefined, 5000);
-    let moved = false;
-    for (const peer of peers || []) {
-      const known = pcs.find((p) => p.id === peer.id);
-      if (!known) continue;
-      if (known.base !== peer.base && validPc({ ...known, base: peer.base })) { known.base = peer.base; moved = true; }
-      status[known.id] = 'ok';
-    }
-    if (moved) savePcs();  // роутер видав ПК нову адресу — запам'ятали
-    found = (peers || []).filter((peer) => !pcs.some((p) => p.id === peer.id));
+    relocate(Array.isArray(peers) ? peers : []);  // роутер видав ПК нову адресу — запам'ятали
     renderSheet();
     renderHeader();
   } catch (e) { /* пошук не вдався — не страшно */ }
@@ -2480,6 +2559,36 @@ function renderTileOffer(manual) {
   box.replaceChildren(...items);
   box.hidden = false;
 }
+// ---------- автозапуск: пульт на ПК має вмикатися сам, інакше після кожного перезавантаження — вручну
+const LS_AUTO = 'pcremote.autostartNo';  // id ПК, для яких сказали «Не треба»
+function renderAutostart(s) {
+  const box = $('#autoOffer');
+  const pc = current();
+  const no = (localStorage.getItem(LS_AUTO) || '').split(',').filter(Boolean);
+  if (!pc || !s || s.autostart !== false || no.includes(pc.id)) { box.hidden = true; return; }
+  const items = [make('p', '', `На «${label(pc)}» пульт не запускається сам: після перезавантаження ПК його доводиться вмикати вручну.`)];
+  const actions = make('div', 'merge-actions');
+  const on = actionButton('Увімкнути автозапуск', async () => {
+    on.disabled = true;
+    try {
+      const d = await api('/api/autostart', { on: true }, 25000);
+      if (d.autostart === false) throw new Error('Автозапуск не ввімкнувся');
+      box.hidden = true;
+      toast(`Готово: пульт на «${label(pc)}» запускатиметься сам`);
+    } catch (e) {
+      on.disabled = false;
+      fail(e);
+    }
+  });
+  actions.append(on, actionButton('Не треба', () => {
+    localStorage.setItem(LS_AUTO, [...no, pc.id].join(','));
+    box.hidden = true;
+  }, true));
+  items.push(actions);
+  box.replaceChildren(...items);
+  box.hidden = false;
+}
+
 // відповідь Android на «Додати в шторку»
 window.__pultTile = (result) => {
   if (result === 'added' || result === 'already') {

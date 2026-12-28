@@ -564,6 +564,23 @@ public class MainActivity extends Activity {
             runOnUiThread(MainActivity.this::requestTile);
         }
 
+        /**
+         * Пошук пультів у Wi-Fi (ПК не відповідає — може, роутер видав йому нову адресу). known — збережені ПК
+         * [{id, base}]. Відповідь — __pultReply(id, 200, "[{id, name, os, base}, …]"), знайомі першими.
+         */
+        @JavascriptInterface
+        public void discover(final String id, final String known) {
+            pool.execute(() -> {
+                String text;
+                try {
+                    text = Discover.toJson(Discover.find(Discover.Known.parse(known))).toString();
+                } catch (RuntimeException e) {
+                    text = "[]";
+                }
+                reply(id, 200, text);
+            });
+        }
+
         /** Посилання відкрито на цьому ПК: Android піднімає ПК вище в рядку «Поділитися». */
         @JavascriptInterface
         public void sharedTo(final String pcId) {

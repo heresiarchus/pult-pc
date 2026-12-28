@@ -660,6 +660,8 @@ class App:
             "app_needed": version_code(APP_NEEDED),
             "update": self.updater.info(),
             "lamps": self.lamps.states(),  # збережений стан; свіжий телефон дочитає з /api/lamp
+            # False — пульт сам не запуститься після входу в систему: телефон запропонує ввімкнути автозапуск
+            "autostart": None if self.backend.demo else autostart_state(),
         }
 
     def _open(self, url: str, wait: bool) -> dict:
@@ -785,6 +787,14 @@ class App:
             if path == "/api/quit":
                 threading.Thread(target=self.stop, daemon=True).start()
                 return {}
+            if path == "/api/autostart":  # кнопка «Увімкнути автозапуск» на телефоні
+                if data.get("on") is not True:
+                    raise BadRequest("Вимкнути автозапуск можна лише на самому ПК")
+                if self.backend.demo:
+                    raise ControlError("У демо-режимі автозапуск не змінюється")
+                enable_autostart()
+                log("Автозапуск увімкнено з телефона")
+                return {"autostart": autostart_state()}
         except LampError as e:
             raise ControlError(str(e)) from e
         except (KeyError, TypeError, ValueError) as e:
@@ -1383,6 +1393,97 @@ def set_autostart_windows(enable: bool, cfg: dict) -> int:
         subprocess.Popen([str(pythonw), str(script)], cwd=str(HERE), creationflags=0x00000008)  # DETACHED_PROCESS
         print("Фоновий пульт запущено. Якщо Windows спитає про брандмауер — дозволь «Приватні мережі».")
     return 0
+
+
+# ---------------------------------------------------------------- автозапуск: чи стоїть
+
+STARTUP_APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+
+
+def _unit_path() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user" / "pc-remote.service"
+
+
+def _windows_run_command() -> str:
+    """Що стоїть у «Run», щоб разом з Windows запускався саме цей пульт (як у winsetup.register)."""
+    exe = Path(sys.executable)
+    if not bundled():
+        pythonw = exe.with_name("pythonw.exe")
+        exe = pythonw if pythonw.exists() else exe
+    script = HERE / "server.py"
+    return f'"{exe}" "{script}"'
+
+
+def _run_points_here(value: str) -> bool:
+    parts = re.findall(r'"([^"]+)"', value or "")
+    if len(parts) < 2 or not Path(parts[0]).exists():
+        return False
+    return os.path.normcase(os.path.normpath(parts[-1])) == os.path.normcase(str(HERE / "server.py"))
+
+
+def autostart_state() -> bool | None:
+    """Чи запуститься цей пульт сам після входу в систему. None — не знаємо (інша ОС, немає доступу)."""
+    try:
+        if sys.platform.startswith("linux"):
+            unit = _unit_path()
+            enabled = unit.parent / "default.target.wants" / unit.name
+            # служба з попередньої папки пульта (архів розпакували деінде) запускала б не цей пульт
+            return enabled.exists() and str(HERE / "server.py") in unit.read_text("utf-8")
+        if os.name == "nt":
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+                value, _ = winreg.QueryValueEx(key, RUN_NAME)
+            if not _run_points_here(str(value)):
+                return False
+            try:  # вимкнено в Диспетчері завдань → «Автозавантаження»: непарний перший байт
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_APPROVED) as key:
+                    flag, _ = winreg.QueryValueEx(key, RUN_NAME)
+                if isinstance(flag, bytes) and flag[:1] and flag[0] & 1:
+                    return False
+            except OSError:
+                pass
+            return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    return None
+
+
+def enable_autostart() -> None:
+    """Запускати цей пульт після входу в систему. Він уже працює, тож нічого не запускаємо — лише записуємо."""
+    if sys.platform.startswith("linux"):
+        unit = _unit_path()
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text(SYSTEMD_UNIT.format(python=sys.executable, script=HERE / "server.py", here=HERE), "utf-8")
+        for args in (["daemon-reload"], ["enable", unit.name]):
+            try:
+                r = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=20)
+            except (OSError, subprocess.SubprocessError) as e:
+                raise ControlError(f"Не вдалося ввімкнути автозапуск: {e}") from e
+            if r.returncode:
+                detail = (r.stderr or r.stdout).strip().splitlines()
+                raise ControlError("Не вдалося ввімкнути автозапуск: " + (detail[-1] if detail else f"код {r.returncode}"))
+        return
+    if os.name == "nt":
+        import winreg
+
+        try:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, _windows_run_command())
+        except OSError as e:
+            raise ControlError(f"Не вдалося ввімкнути автозапуск: {e}") from e
+        try:  # якщо вимкнули в Диспетчері завдань — увімкнути там само
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_APPROVED, 0,
+                                winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
+                flag, _ = winreg.QueryValueEx(key, RUN_NAME)
+                if isinstance(flag, bytes) and flag[:1] and flag[0] & 1:
+                    winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_BINARY, bytes([2]) + bytes(11))
+        except OSError:
+            pass
+        return
+    raise ControlError("Автозапуск налаштовується лише на Windows і Linux")
 
 
 def bundled() -> bool:

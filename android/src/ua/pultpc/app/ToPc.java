@@ -59,10 +59,22 @@ final class ToPc {
         }
     }
 
-    static final class Failure extends Exception {
+    static class Failure extends Exception {
         Failure(String message) {
             super(message);
         }
+    }
+
+    /** Жоден ПК не відповів за збереженою адресою: тоді шукаємо їх у мережі. */
+    static final class Unreachable extends Failure {
+        Unreachable(String message) {
+            super(message);
+        }
+    }
+
+    /** ПК знайшлися за новими адресами (роутер видав інші): список з новими адресами — щоб зберегти. */
+    interface Moved {
+        void moved(List<Pc> pcs);
     }
 
     private static final int OK = 1, ANSWERED = 0, SILENT = -1;
@@ -133,14 +145,11 @@ final class ToPc {
 
     /**
      * Якому ПК надсилати: питаємо всі одночасно. Поточний, якщо відповів; інакше той, що відповів.
-     * Один ПК — без питань: що з ним не так, скаже сам /api/open.
+     * Відповів, але щось не так (ключ, стара версія) — що саме, скаже /api/open. Тиша — Unreachable.
      */
     static Pc pick(List<Pc> pcs, String app) throws Failure {
         if (pcs.isEmpty()) {
             throw new Failure("Спершу додай комп’ютер у «Пульті ПК»");
-        }
-        if (pcs.size() == 1) {
-            return pcs.get(0);
         }
         ExecutorService pool = Executors.newFixedThreadPool(pcs.size());
         try {
@@ -182,7 +191,8 @@ final class ToPc {
                     if (current.isDone() && result(current) == ANSWERED) {
                         return pcs.get(0); // відповідає, але щось не так: /api/open скаже, що саме
                     }
-                    throw new Failure("Жоден ПК не відповідає. Комп увімкнений і в тій самій Wi-Fi?");
+                    throw new Unreachable(pcs.size() == 1 ? silent(pcs.get(0))
+                            : "Жоден ПК не відповідає. Комп увімкнений і в тій самій Wi-Fi?");
                 }
                 try {
                     Thread.sleep(25);
@@ -198,7 +208,77 @@ final class ToPc {
 
     /** Відкрити посилання на ПК (на ПК відео відкриється новою вкладкою, а те, що грало, стане на паузу). */
     static Result open(List<Pc> pcs, String url, String app) throws Failure {
-        Pc pc = pick(pcs, app);
+        return open(pcs, url, app, null);
+    }
+
+    /** Те саме; ПК не відповідають — шукаємо їх у мережі, і знайдені за новою адресою віддаємо в onMoved. */
+    static Result open(List<Pc> pcs, String url, String app, Moved onMoved) throws Failure {
+        Pc pc;
+        try {
+            pc = pick(pcs, app);
+        } catch (Unreachable e) {
+            List<Pc> moved = relocate(pcs);
+            if (moved == null) {
+                throw e;
+            }
+            if (onMoved != null) {
+                onMoved.moved(moved);
+            }
+            pc = pick(moved, app);
+        }
+        return send(pc, url, app);
+    }
+
+    /** Ті самі ПК з адресами, за якими їх знайдено в мережі; null — жоден не переїхав. */
+    static List<Pc> relocate(List<Pc> pcs) {
+        Discover.Known known = new Discover.Known();
+        for (Pc pc : pcs) {
+            known.add(pc.id, pc.base);
+        }
+        List<Discover.Peer> found = Discover.find(known);
+        List<Pc> out = new ArrayList<>();
+        boolean moved = false;
+        for (Pc pc : pcs) {
+            Pc now = pc;
+            for (Discover.Peer p : found) {
+                if (p.id.equals(pc.id) && !p.base.equals(pc.base)) {
+                    now = new Pc(pc.id, pc.name, p.base, pc.key);
+                    moved = true;
+                    break;
+                }
+            }
+            out.add(now);
+        }
+        return moved ? out : null;
+    }
+
+    /** Збережений список ПК (JSON від сторінки) з новими адресами; null — нічого не змінилось. */
+    static String withBases(String json, List<Pc> pcs) {
+        if (json == null) {
+            return null;
+        }
+        try {
+            JSONArray list = new JSONArray(json);
+            boolean changed = false;
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject o = list.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                for (Pc pc : pcs) {
+                    if (pc.id.equals(o.optString("id", "")) && !pc.base.equals(o.optString("base", ""))) {
+                        o.put("base", pc.base);
+                        changed = true;
+                    }
+                }
+            }
+            return changed ? list.toString() : null;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    private static Result send(Pc pc, String url, String app) throws Failure {
         PcHttp.Response r;
         try {
             // wait: false — не чекати, чи заграло відео: людині досить знати, що відкрилось (ПК 2.10+)
