@@ -487,6 +487,71 @@
     .rm-yt .rk { font-size: 10.5px; }
   }
 
+  /* ---------- тачпад і клавіатура (на весь екран, поверх будь-якого вигляду) */
+  body.tp-on { overflow: hidden; }
+  .tp {
+    position: fixed; left: 0; right: 0; top: 0; height: 100%; z-index: 35; display: flex; flex-direction: column; gap: 8px;
+    padding: max(10px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); background: #0b0d11; color: var(--text);
+    max-width: 560px; margin: 0 auto;
+  }
+  .tp button { font: inherit; color: inherit; border: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .tp-top { display: flex; align-items: center; gap: 10px; flex: none; }
+  .tp-ic { flex: none; width: 44px; height: 44px; border-radius: 14px; background: var(--card); display: flex; align-items: center;
+    justify-content: center; }
+  .tp-ic:active, .tp-ic[aria-expanded="true"] { background: var(--btn-hi); }
+  .tp-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+  .tp-title b { font-size: 17px; }
+  .tp-title small { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tp-set { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 16px; background: var(--card);
+    font-size: 14px; }
+  .tp-row { display: flex; flex-direction: column; gap: 6px; }
+  .tp-row input[type=range] { width: 100%; }
+  .tp-chk { flex-direction: row; align-items: center; gap: 10px; color: var(--muted); }
+  .tp-chk input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+  .tp-note { flex: none; margin: 0; padding: 10px 14px; border-radius: 14px; background: #3a2a12; color: #ffd9a3; font-size: 13.5px; }
+  .tp-in-row { display: none; flex: none; }
+  .tp.kb .tp-in-row { display: flex; }
+  .tp-in { flex: 1; min-width: 0; height: 46px; border: 0; border-radius: 14px; padding: 0 14px; background: var(--card); color: var(--text);
+    font: inherit; font-size: 16px; outline: none; user-select: text; -webkit-user-select: text; box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .tp-in::placeholder { color: var(--muted); }
+  .tp-pad {
+    position: relative; flex: 1; min-height: 120px; border-radius: 22px; touch-action: none; overflow: hidden;
+    background: radial-gradient(circle at 50% 40%, #1c2029, #14171e 75%); box-shadow: inset 0 0 0 1px #262b36;
+  }
+  .tp-pad.on { background: radial-gradient(circle at 50% 40%, #222734, #171a22 75%); }
+  .tp-hint { position: absolute; inset: 0 44px 0 16px; display: flex; align-items: center; justify-content: center; text-align: center;
+    font-size: 13px; line-height: 1.7; color: #5d6372; pointer-events: none; transition: opacity .2s; }
+  .tp-pad.on .tp-hint, .tp.kb .tp-hint { opacity: 0; }
+  .tp-strip { position: absolute; top: 10px; bottom: 10px; right: 6px; width: 30px; border-radius: 15px; background: rgba(255,255,255,.035);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; }
+  .tp-strip i { width: 12px; height: 2px; border-radius: 1px; background: #3a404d; }
+  .tp-strip.on { background: rgba(255,181,71,.12); }
+  .tp-btns { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; height: 52px; }
+  .tp-b { border-radius: 16px; background: var(--card); box-shadow: inset 0 0 0 1px #262b36; }
+  .tp-b.on { background: var(--btn-hi); }
+  .tp-keys { flex: none; display: flex; gap: 6px; }
+  .tp-k { flex: 1; min-width: 0; height: 44px; border-radius: 12px; background: var(--btn); font-size: 14px !important; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; }
+  .tp-k:active, .tp-k.flash, .tp-w:active, .tp-w.flash { background: var(--btn-hi); }
+  .tp-k.cur { background: var(--accent); color: var(--on-accent); }
+  .tp-web { flex: none; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px;
+    touch-action: pan-x; }
+  .tp-web::-webkit-scrollbar { display: none; }
+  .tp-w { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 70px;
+    height: 54px; padding: 0 8px; border-radius: 12px; background: var(--card); font-size: 11.5px !important; color: #c3c8d4 !important; }
+  .tp-w .ico { width: 20px; height: 20px; }
+  .tp.kb .tp-web, .tp.kb .tp-btns { display: none; }
+  @media (max-height: 560px) {
+    .tp-web { display: none; }
+    .tp-btns { height: 44px; }
+  }
+  .tp .ico { width: 22px; height: 22px; }
+  .top { display: flex; gap: 8px; }
+  .top .pc-btn { flex: 1; min-width: 0; width: auto; }
+  .tp-open { flex: none; width: 60px; border: 0; margin: 0; border-radius: 20px; background: var(--card); color: var(--text); cursor: pointer;
+    display: flex; align-items: center; justify-content: center; }
+  .tp-open:active { background: var(--btn); }
+  .tp-open .ico, .rm-sq.rm-tp .ico { width: 24px; height: 24px; }
   /* ---------- вигляди-«корпуси»: C2 «Ретро», D «Нічний», E «Hi-Fi» (інший корпус, те саме керування) */
   #skin { display: none; }
   body.skin #skin { display: block; }
@@ -952,6 +1017,7 @@
     <span class="pc-text"><b id="pcName">Пульт ПК</b><small id="pcSub">з’єднання…</small></span>
     <svg class="chev ico" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
   </button>
+  <button class="tp-open" data-tp-open aria-label="Тачпад і клавіатура"><svg class="ico" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 14.5h18M12 14.5V20"/></svg></button>
 </header>
 
 <div id="banner" class="banner" hidden></div>
@@ -982,6 +1048,7 @@
       <span class="rm-lcd-t"><b id="rmName">Пульт ПК</b><small id="rmSub">з’єднання…</small></span>
       <svg class="chev ico" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
     </button>
+    <button class="rk rm-sq rm-tp" id="rmPad" data-tp-open aria-label="Тачпад і клавіатура"><svg class="ico" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 14.5h18M12 14.5V20"/></svg></button>
     <button class="rk rm-sq" id="rmUpd" aria-label="Перевірити оновлення">
       <svg class="ico" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
       <i class="rm-badge" id="rmUpdDot" hidden></i>
@@ -1278,6 +1345,57 @@
   </div>
 </div>
 
+<div id="tp" class="tp" hidden role="dialog" aria-label="Тачпад і клавіатура">
+  <div class="tp-top">
+    <button class="tp-ic" id="tpClose" aria-label="Закрити тачпад"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <div class="tp-title"><b>Тачпад</b><small id="tpPc"></small></div>
+    <button class="tp-ic" id="tpSet" aria-label="Налаштування тачпада" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+  </div>
+  <div class="tp-set" id="tpSetBox" hidden>
+    <label class="tp-row">Швидкість курсора <input type="range" id="tpSpeed" min="0.6" max="3.6" step="0.1" aria-label="Швидкість курсора"></label>
+    <label class="tp-row tp-chk"><input type="checkbox" id="tpNatural"> Прокрутка як на телефоні (тягнеш угору — сторінка їде вгору)</label>
+  </div>
+  <p class="tp-note" id="tpNote" hidden></p>
+  <div class="tp-in-row">
+    <input id="tpIn" class="tp-in" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+      enterkeyhint="enter" aria-label="Текст для ПК: набирається одразу" placeholder="Набирай — літери з’являються на ПК">
+  </div>
+  <div class="tp-pad" id="tpPad">
+    <div class="tp-hint" id="tpHint">Веди пальцем — курсор · торкнись — клік<br>двома пальцями — прокрутка<br>торкнись двома — права кнопка<br>двічі торкнись і веди — перетягнути</div>
+    <div class="tp-strip" id="tpStrip" aria-hidden="true"><i></i><i></i><i></i></div>
+  </div>
+  <div class="tp-btns">
+    <button class="tp-b" id="tpL" aria-label="Ліва кнопка миші"></button>
+    <button class="tp-b" id="tpR" aria-label="Права кнопка миші"></button>
+  </div>
+  <div class="tp-keys">
+    <button class="tp-k tp-kb" id="tpKb" aria-label="Клавіатура" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7.5 14h9"/></svg></button>
+    <button class="tp-k" data-tk="esc">Esc</button>
+    <button class="tp-k" data-tk="tab">Tab</button>
+    <button class="tp-k" data-tk="backspace" aria-label="Стерти"><svg class="ico" viewBox="0 0 24 24"><path d="M9 5h11v14H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg></button>
+    <button class="tp-k" data-tk="enter" aria-label="Enter"><svg class="ico" viewBox="0 0 24 24"><path d="M19 5v7H6M10 8l-4 4 4 4"/></svg></button>
+  </div>
+  <div class="tp-keys">
+    <button class="tp-k tp-mod" data-mod="ctrl">Ctrl</button>
+    <button class="tp-k tp-mod" data-mod="alt">Alt</button>
+    <button class="tp-k" data-tk="left" aria-label="Стрілка ліворуч"><svg class="ico" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button class="tp-k" data-tk="up" aria-label="Стрілка вгору"><svg class="ico" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button class="tp-k" data-tk="down" aria-label="Стрілка вниз"><svg class="ico" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button class="tp-k" data-tk="right" aria-label="Стрілка праворуч"><svg class="ico" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+  </div>
+  <div class="tp-web" aria-label="Браузер на ПК">
+    <button class="tp-w" data-tk="left" data-tm="alt"><svg class="ico" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Назад</button>
+    <button class="tp-w" data-tk="f5"><svg class="ico" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>Оновити</button>
+    <button class="tp-w" data-tk="l" data-tm="ctrl" data-kb="1"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="5"/><path d="M8 12h5"/></svg>Адреса</button>
+    <button class="tp-w" data-tk="f11"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Весь екран</button>
+    <button class="tp-w" data-tk="space"><svg class="ico" viewBox="0 0 24 24"><path class="f" d="M7 5.5v13L18 12z"/></svg>Пробіл</button>
+    <button class="tp-w" data-tk="minus" data-tm="ctrl"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4M8 11h6"/></svg>Дрібніше</button>
+    <button class="tp-w" data-tk="equal" data-tm="ctrl"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4M8 11h6M11 8v6"/></svg>Більше</button>
+    <button class="tp-w" data-tk="t" data-tm="ctrl" data-kb="1"><svg class="ico" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg>Вкладка</button>
+    <button class="tp-w" data-tk="w" data-tm="ctrl"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>Закрити</button>
+  </div>
+</div>
+
 <div id="scan" class="scan" hidden role="dialog" aria-label="Сканування QR-коду">
   <video id="scanVideo" playsinline muted></video>
   <div class="scan-frame"></div>
@@ -1492,6 +1610,7 @@ window.pultVolumeKey = (dir) => {
   api('/api/action', { action: dir === 'up' ? 'vol_up' : 'vol_down', times: 2 }).then(volFetchSoon).catch(fail);
 };
 window.pultBack = () => {  // кнопка «Назад» у застосунку: спершу закрити сканер чи панель
+  if (!$('#tp').hidden) { tpClose(); return true; }
   if (!$('#scan').hidden) { closeScanner(); return true; }
   if (!$('#dsheet').hidden) { closeDetail(); return true; }
   if ($('#sheet').hidden) return false;
@@ -4031,6 +4150,334 @@ function rmLampName() {
   });
 }
 
+// ---------- тачпад і клавіатура: курсор, кліки, прокрутка й текст на ПК з телефона.
+// Рух і прокрутка йдуть пачками: поки ПК відповідає на попередній запит, нові зсуви додаються до черги,
+// тож курсор не відстає, хоч як швидко ведеш пальцем.
+const LS_TP = 'pcremote.touchpad';
+const TP_SENT = '\u200b';  // невидима «опора» в полі тексту: щоб «стерти» працювало й тоді, коли поле порожнє
+const TP_ICON = '<path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 14.5h18M12 14.5V20"/>';
+const tp = {
+  ptrs: new Map(),   // пальці на тачпаді
+  mode: null,        // 'move' | 'two' | 'strip'
+  lastT: 0, tapT: 0, tapX: 0, tapY: 0, arm: false, dragging: false,
+  twoT: 0, twoMoved: false, vx: 0, vy: 0, flingRaf: 0,
+  fx: 0, fy: 0, rsx: 0, rsy: 0,  // частки пікселя й прокрутки, що ще не відправлені
+  pq: [], pbusy: false, kq: [], kbusy: false, errT: 0,
+  mods: new Set(), prev: TP_SENT, held: {},
+  set: { speed: 1.6, natural: true },
+};
+try { Object.assign(tp.set, JSON.parse(localStorage.getItem(LS_TP) || '{}')); } catch (e) { /* типові */ }
+
+function tpOpen() {
+  const pc = current();
+  if (!pc) { toast('Спершу додай комп’ютер: відскануй його QR-код', true); return; }
+  buzz();
+  $('#tp').hidden = false;
+  document.body.classList.add('tp-on');
+  $('#tpPc').textContent = label(pc);
+  tpNote();
+  tpFit();
+}
+function tpNote() {
+  const note = $('#tpNote');
+  let text = '';
+  if (lastState && !('touchpad' in lastState)) text = 'Онови пульт на ПК (меню ПК → «Перевірити оновлення»): ця його версія ще не вміє тачпад.';
+  else if (lastState && lastState.touchpad === false) text = 'На цьому ПК тачпад не працює.';
+  note.textContent = text;
+  note.hidden = !text;
+}
+function tpClose() {
+  if ($('#tp').hidden) return;
+  tpKb(false);
+  Object.keys(tp.held).forEach((b) => tpButton(b, false));
+  if (tp.dragging) { tpPush({ button: 'left', do: 'up' }); tp.dragging = false; }
+  cancelAnimationFrame(tp.flingRaf);
+  tp.ptrs.clear();
+  tp.mode = null;
+  $('#tp').hidden = true;
+  document.body.classList.remove('tp-on');
+}
+function tpFit() {  // клавіатура телефона займає низ екрана: тачпад стискається над нею
+  const el = $('#tp'), vv = window.visualViewport;
+  if (el.hidden || !vv) return;
+  el.style.height = Math.round(vv.height) + 'px';
+  el.style.top = Math.round(vv.offsetTop) + 'px';
+}
+if (window.visualViewport) {
+  visualViewport.addEventListener('resize', tpFit);
+  visualViewport.addEventListener('scroll', tpFit);
+}
+
+// --- черги до ПК
+function tpErr(e) {
+  if (Date.now() - tp.errT < 4000) return;  // поки ПК не відповідає, не засипати повідомленнями
+  tp.errT = Date.now();
+  fail(e);
+}
+function tpPush(op) {
+  const last = tp.pq[tp.pq.length - 1];
+  if (op.move && last && last.move) { last.move[0] += op.move[0]; last.move[1] += op.move[1]; }
+  else if (op.scroll && last && last.scroll) { last.scroll[0] += op.scroll[0]; last.scroll[1] += op.scroll[1]; }
+  else tp.pq.push(op);
+  tpSend();
+}
+async function tpSend() {
+  if (tp.pbusy || !tp.pq.length) return;
+  const ops = tp.pq.splice(0, 200);
+  tp.pbusy = true;
+  try {
+    await api('/api/pointer', { ops }, 5000);
+  } catch (e) {
+    tpErr(e);
+    tp.pq = tp.pq.filter((op) => op.do === 'up');  // відпустити кнопку треба й тоді; рух — уже ні
+  }
+  tp.pbusy = false;
+  if (tp.pq.length) tpSend();
+}
+function tpMove(dx, dy) {
+  tp.fx += dx; tp.fy += dy;
+  const ix = Math.trunc(tp.fx), iy = Math.trunc(tp.fy);
+  if (!ix && !iy) return;
+  tp.fx -= ix; tp.fy -= iy;
+  tpPush({ move: [ix, iy] });
+}
+function tpScroll(sx, sy) {  // у 1/120 клацання коліщатка; sy > 0 — донизу сторінки
+  tp.rsx += sx; tp.rsy += sy;
+  const ix = Math.trunc(tp.rsx), iy = Math.trunc(tp.rsy);
+  if (!ix && !iy) return;
+  tp.rsx -= ix; tp.rsy -= iy;
+  tpPush({ scroll: [ix, iy] });
+}
+function tpButton(b, down) {
+  if (down) tp.held[b] = true; else delete tp.held[b];
+  tpPush({ button: b, do: down ? 'down' : 'up' });
+}
+function tpKey(op) {  // {text} | {key, mods?, times?}
+  if (op.text && op.text.length > 500) {
+    for (let i = 0; i < op.text.length; i += 500) tpKey({ text: op.text.slice(i, i + 500) });
+    return;
+  }
+  const last = tp.kq[tp.kq.length - 1];
+  if (op.text && last && last.text && last.text.length + op.text.length <= 1000) last.text += op.text;
+  else if (op.key && last && last.key === op.key && !op.mods && !last.mods && (last.times || 1) + (op.times || 1) <= 100) {
+    last.times = (last.times || 1) + (op.times || 1);
+  } else tp.kq.push({ ...op });
+  tpKeySend();
+}
+async function tpKeySend() {
+  if (tp.kbusy || !tp.kq.length) return;
+  const ops = tp.kq.splice(0, 50);
+  tp.kbusy = true;
+  try {
+    const r = await api('/api/keys', { ops }, 20000);
+    if (r && r.missing) toast(`На ПК немає розкладки, щоб набрати «${r.missing}»`, true);
+  } catch (e) {
+    tpErr(e);
+  }
+  tp.kbusy = false;
+  if (tp.kq.length) tpKeySend();
+}
+
+// --- жести на тачпаді
+function tpGain(dist, dt) {  // повільно — точно, швидко — далеко
+  const v = dist / Math.max(dt, 4);  // пікс./мс
+  return tp.set.speed * (1 + Math.min(v, 2.5) * 0.6);
+}
+const tpPad = $('#tpPad');
+tpPad.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault();
+  try { tpPad.setPointerCapture(e.pointerId); } catch (err) { /* і так працює */ }
+  cancelAnimationFrame(tp.flingRaf);
+  const now = performance.now();
+  tp.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now, moved: false });
+  tpPad.classList.add('on');
+  if (tp.ptrs.size === 1) {
+    if (e.target.closest('#tpStrip')) {
+      tp.mode = 'strip';
+      $('#tpStrip').classList.add('on');
+    } else {
+      tp.mode = 'move';
+      // торкнувся ще раз одразу після дотику — тягнути (кнопка натискається, щойно палець рушить)
+      tp.arm = now - tp.tapT < 300 && Math.hypot(e.clientX - tp.tapX, e.clientY - tp.tapY) < 40;
+    }
+    tp.lastT = now;
+    tp.vx = tp.vy = 0;
+  } else if (tp.ptrs.size === 2 && tp.mode !== 'strip') {
+    tp.mode = 'two';
+    tp.twoT = now;
+    tp.twoMoved = false;
+    tp.vx = tp.vy = 0;
+  }
+});
+tpPad.addEventListener('pointermove', (e) => {
+  const p = tp.ptrs.get(e.pointerId);
+  if (!p) return;
+  const now = performance.now();
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (!p.moved && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 8) p.moved = true;
+  const dt = now - tp.lastT;
+  const scrollK = 4.2 * (tp.set.natural ? 1 : -1) * Math.sqrt(tp.set.speed / 1.6);
+  if (tp.mode === 'move' && tp.ptrs.size === 1) {
+    if (!p.moved) return;
+    if (tp.arm && !tp.dragging) { tp.dragging = true; tpPush({ button: 'left', do: 'down' }); buzz(); }
+    const g = tpGain(Math.hypot(dx, dy), dt);
+    tpMove(dx * g, dy * g);
+  } else if (tp.mode === 'two') {
+    if (!tp.twoMoved && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 10) tp.twoMoved = true;
+    if (!tp.twoMoved) return;
+    // кожен палець дає половину: прокрутка йде за серединою між ними
+    const sx = -dx / tp.ptrs.size * scrollK, sy = -dy / tp.ptrs.size * scrollK;
+    tpScroll(sx, sy);
+    tp.vx = tp.vx * 0.6 + (sx / Math.max(dt, 4)) * 0.4;
+    tp.vy = tp.vy * 0.6 + (sy / Math.max(dt, 4)) * 0.4;
+  } else if (tp.mode === 'strip') {
+    const sy = -dy * scrollK * 1.5;
+    tpScroll(0, sy);
+    tp.vy = tp.vy * 0.6 + (sy / Math.max(dt, 4)) * 0.4;
+    tp.vx = 0;
+  }
+  tp.lastT = now;
+});
+function tpUp(e) {
+  const p = tp.ptrs.get(e.pointerId);
+  if (!p) return;
+  tp.ptrs.delete(e.pointerId);
+  const now = performance.now();
+  const cancel = e.type === 'pointercancel';
+  if (tp.mode === 'move') {
+    if (tp.dragging) {
+      tp.dragging = false;
+      tpPush({ button: 'left', do: 'up' });
+    } else if (!cancel && !p.moved && now - p.t0 < 280) {
+      tpPush({ button: 'left' });
+      tp.tapT = now; tp.tapX = e.clientX; tp.tapY = e.clientY;
+    }
+    tp.arm = false;
+  } else if (tp.mode === 'two' && !tp.ptrs.size) {
+    if (!cancel && !tp.twoMoved && now - tp.twoT < 350) { tpPush({ button: 'right' }); buzz(); }
+    else if (!cancel && now - tp.lastT < 80) tpFling();
+  } else if (tp.mode === 'strip' && !tp.ptrs.size) {
+    $('#tpStrip').classList.remove('on');
+    if (!cancel && now - tp.lastT < 80) tpFling();
+  }
+  if (!tp.ptrs.size) {
+    tp.mode = null;
+    tpPad.classList.remove('on');
+  }
+}
+tpPad.addEventListener('pointerup', tpUp);
+tpPad.addEventListener('pointercancel', tpUp);
+function tpFling() {  // відпустив на ходу — сторінка ще трохи котиться й зупиняється
+  let vx = tp.vx, vy = tp.vy, t = performance.now();
+  if (Math.hypot(vx, vy) < 0.6) return;
+  const step = (now) => {
+    const dt = Math.min(now - t, 40);
+    t = now;
+    vx *= Math.pow(0.996, dt); vy *= Math.pow(0.996, dt);
+    tpScroll(vx * dt, vy * dt);
+    if (Math.hypot(vx, vy) > 0.08 && !tp.ptrs.size) tp.flingRaf = requestAnimationFrame(step);
+  };
+  tp.flingRaf = requestAnimationFrame(step);
+}
+
+// --- кнопки миші: тримаєш — кнопка натиснута (можна тягнути пальцем на тачпаді)
+[['#tpL', 'left'], ['#tpR', 'right']].forEach(([sel, b]) => {
+  const el = $(sel);
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); buzz(); el.classList.add('on'); tpButton(b, true); });
+  const up = () => { if (!tp.held[b]) return; el.classList.remove('on'); tpButton(b, false); };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('pointerleave', up);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+});
+
+// --- клавіатура
+const tpIn = $('#tpIn');
+function tpKb(on) {
+  $('#tp').classList.toggle('kb', on);
+  $('#tpKb').classList.toggle('cur', on);
+  $('#tpKb').setAttribute('aria-pressed', on ? 'true' : 'false');
+  if (on) {
+    tpIn.value = TP_SENT;
+    tp.prev = TP_SENT;
+    tpIn.focus({ preventScroll: true });
+    tpIn.setSelectionRange(1, 1);
+  } else {
+    tpIn.blur();
+  }
+}
+function tpModsTake() {
+  const mods = [...tp.mods];
+  tp.mods.clear();
+  document.querySelectorAll('#tp .tp-mod').forEach((b) => b.classList.remove('cur'));
+  return mods;
+}
+function tpType(text) {
+  text = text.split(TP_SENT).join('');
+  if (!text) return;
+  if (tp.mods.size && /^[a-z0-9]$/i.test(text)) {  // Ctrl чи Alt + літера
+    tpKey({ key: text.toLowerCase(), mods: tpModsTake() });
+    return;
+  }
+  tpKey({ text });
+}
+function tpInput() {  // що змінилось у полі з минулого разу: стерте — Backspace, нове — набрати
+  const a = Array.from(tp.prev), b = Array.from(tpIn.value);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  const del = a.length - i;
+  if (del) tpKey({ key: 'backspace', times: del });
+  tpType(b.slice(i).join(''));
+  if (!tpIn.value.startsWith(TP_SENT)) {  // стерли все, разом з «опорою» — повертаємо її
+    tpIn.value = TP_SENT + tpIn.value.split(TP_SENT).join('');
+    tpIn.setSelectionRange(tpIn.value.length, tpIn.value.length);
+  }
+  tp.prev = tpIn.value;
+}
+tpIn.addEventListener('input', tpInput);
+tpIn.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  tpInput();
+  const mods = tpModsTake();
+  tpKey(mods.length ? { key: 'enter', mods } : { key: 'enter' });
+  tpIn.value = TP_SENT;  // рядок надіслано: поле знову порожнє
+  tp.prev = TP_SENT;
+});
+$('#tpKb').addEventListener('click', () => { buzz(); tpKb(!$('#tp').classList.contains('kb')); });
+// кнопки не забирають фокус у поля: інакше клавіатура телефона ховалася б після кожної
+$('#tp').addEventListener('mousedown', (e) => { if (e.target !== tpIn) e.preventDefault(); });
+document.querySelectorAll('#tp [data-tk]').forEach((b) => b.addEventListener('click', () => {
+  buzz();
+  flash(b);
+  tpInput();
+  const mods = [...new Set([...(b.dataset.tm ? [b.dataset.tm] : []), ...tpModsTake()])];
+  tpKey(mods.length ? { key: b.dataset.tk, mods } : { key: b.dataset.tk });
+  if (b.dataset.kb && !$('#tp').classList.contains('kb')) tpKb(true);  // «Адреса», «Вкладка» — одразу набирати
+}));
+document.querySelectorAll('#tp .tp-mod').forEach((b) => b.addEventListener('click', () => {
+  buzz();
+  const m = b.dataset.mod;
+  if (tp.mods.has(m)) tp.mods.delete(m); else tp.mods.add(m);
+  b.classList.toggle('cur', tp.mods.has(m));
+}));
+
+// --- налаштування
+$('#tpSpeed').value = tp.set.speed;
+$('#tpNatural').checked = !!tp.set.natural;
+const tpSave = () => localStorage.setItem(LS_TP, JSON.stringify(tp.set));
+$('#tpSpeed').addEventListener('input', () => { tp.set.speed = Number($('#tpSpeed').value) || 1.6; tpSave(); });
+$('#tpNatural').addEventListener('change', () => { tp.set.natural = $('#tpNatural').checked; tpSave(); });
+$('#tpSet').addEventListener('click', () => {
+  const box = $('#tpSetBox');
+  box.hidden = !box.hidden;
+  $('#tpSet').setAttribute('aria-expanded', box.hidden ? 'false' : 'true');
+});
+$('#tpClose').addEventListener('click', () => { buzz(); tpClose(); });
+document.querySelectorAll('[data-tp-open]').forEach((b) => b.addEventListener('click', tpOpen));
+
 // ---------- вигляди-«корпуси»: C2 «Ретро», D «Нічний», E «Hi-Fi». Інший пульт, те саме керування:
 // монітори, лампа, сон і гучність — спільні з «Кільцями», кожен вигляд лише малює їх по-своєму.
 const SKIN_VIEWS = ['retro', 'night', 'hifi'];
@@ -4042,6 +4489,7 @@ let pcVol = null;            // гучність ПК { level, muted }; null —
 const volQ = { busy: false, want: null, touched: 0 };
 let volFetchTimer = 0;
 const SK_ICONS = {
+  tpad: TP_ICON,
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
@@ -4416,6 +4864,7 @@ function skWire(root, q) {
   on('upd', (b) => rmCheckUpdates(b));
   on('add', rmAddPc);
   on('sleep', () => { buzz(); openDetail('sleep'); });
+  on('tpad', tpOpen);
   on('monMore', () => { buzz(); openDetail('mon'); });
   on('lampName', rmLampName);
   on('lampPow', rmLampToggle);
@@ -4440,8 +4889,9 @@ const SKIN_BUILD = {
     root.innerHTML = `<div class="body">
   <div class="hd">
     <button class="r lcd" data-k="pc" aria-haspopup="dialog" aria-label="Вибрати комп’ютер">
-      <span class="t"><b data-k="name"></b><small data-k="sub"></small></span><span class="go">ПК ▸</span>
+      <span class="t"><b data-k="name"></b><small data-k="sub"></small></span><span class="go">▸</span>
     </button>
+    <button class="r rnd" data-k="tpad" aria-label="Тачпад і клавіатура">${skIcon('tpad')}</button>
     <button class="r rnd" data-k="upd" aria-label="Перевірити оновлення">${skIcon('refresh')}<i class="udot" data-k="updDot" hidden></i></button>
     <button class="r rnd" data-k="add" aria-label="Додати комп’ютер">${skIcon('plus')}</button>
   </div>
@@ -4654,6 +5104,7 @@ const SKIN_BUILD = {
     root.innerHTML = `<div class="body">
   <div class="hd">
     <button class="k pc" data-k="pc" aria-haspopup="dialog" aria-label="Вибрати комп’ютер"><i class="led" data-k="led"></i><span class="t"><b data-k="name"></b><small data-k="sub"></small></span><i class="udot" data-k="updDot" hidden></i></button>
+    <button class="k sm" data-k="tpad" aria-label="Тачпад і клавіатура">${skIcon('tpad')}</button>
     <button class="k slp" data-k="sleep" aria-label="Таймер сну ПК">${skIcon('moon')}<span data-k="sleepT">сон</span></button>
   </div>
   <div class="pad" data-k="pad" role="group" aria-label="Сенсорна панель: торкнись — пауза, вліво чи вправо — на 10 секунд, вгору чи вниз — гучність">
@@ -4863,6 +5314,7 @@ const SKIN_BUILD = {
     root.innerHTML = `<div class="frame"><div class="panel">
   <div class="hd">
     <button class="src" data-k="pc" aria-haspopup="dialog" aria-label="Вибрати комп’ютер"><span class="t"><b data-k="name"></b><small data-k="sub"></small></span><span class="go">ДЖЕРЕЛО ▸</span></button>
+    <button class="al rnd" data-k="tpad" aria-label="Тачпад і клавіатура">${skIcon('tpad')}</button>
     <button class="al rnd" data-k="upd" aria-label="Перевірити оновлення">${skIcon('refresh')}<i class="udot" data-k="updDot" hidden></i></button>
   </div>
   <div class="vu" aria-hidden="true"><svg viewBox="0 0 314 132">${scale}</svg><i class="needle" data-k="needle"></i><span class="vt" data-k="vuT">ГУЧНІСТЬ</span><i class="mled" data-k="muteLed"></i></div>

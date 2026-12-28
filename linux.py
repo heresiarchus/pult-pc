@@ -4,11 +4,16 @@
 - гучність — wpctl (PipeWire) або pactl;
 - яскравість — ddcutil (зовнішні монітори, DDC/CI) і logind (екран ноутбука);
 - гарячі клавіші YouTube — віртуальна клавіатура /dev/uinput (працює і на Wayland);
+- тачпад і клавіатура з телефона — віртуальні миша й клавіатура /dev/uinput; літери набираються
+  клавішами тієї розкладки GNOME, у якій вони є (розкладки читає libxkbcommon);
 - екран — Mutter (GNOME), сон — systemctl suspend.
 Сторонні Python-пакети не потрібні; системні — ставить install-linux.sh.
 """
 from __future__ import annotations
 
+import ast
+import ctypes
+import ctypes.util
 import fcntl
 import glob
 import hashlib
@@ -199,8 +204,8 @@ def open_url(url: str, video: bool, launched=None) -> dict:
 
 # ---------------------------------------------------------------- віртуальна клавіатура
 
-EV_SYN, EV_KEY, SYN_REPORT = 0x00, 0x01, 0
-UI_SET_EVBIT, UI_SET_KEYBIT = 0x40045564, 0x40045565
+EV_SYN, EV_KEY, EV_REL, SYN_REPORT = 0x00, 0x01, 0x02, 0
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT = 0x40045564, 0x40045565, 0x40045566
 UI_DEV_CREATE = 0x5501
 BUS_VIRTUAL = 0x06
 
@@ -244,7 +249,7 @@ class VirtualKeyboard:
                                "потім вийди з системи й зайди знову.") from None
         fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
         fcntl.ioctl(fd, UI_SET_EVBIT, EV_SYN)
-        for key in {KEY_LEFTSHIFT, *MEDIA_KEYS.values(), *(k for k, _ in YT_KEYS.values())}:
+        for key in range(1, KEY_MAX_TYPED + 1):  # уся клавіатура: телефон набирає й текст, і поєднання клавіш
             fcntl.ioctl(fd, UI_SET_KEYBIT, key)
         # struct uinput_user_dev: name[80], input_id, ff_effects_max, abs*[64]×4
         os.write(fd, struct.pack("80sHHHHI256i", b"PC Remote keyboard", BUS_VIRTUAL, 0x1209, 0x5052, 1, 0,
@@ -278,6 +283,377 @@ class VirtualKeyboard:
             if shift:
                 self._emit(fd, EV_KEY, KEY_LEFTSHIFT, 0)
                 self._emit(fd, EV_SYN, SYN_REPORT, 0)
+
+    def _key(self, fd: int, code: int, down: bool) -> None:
+        self._emit(fd, EV_KEY, code, 1 if down else 0)
+        self._emit(fd, EV_SYN, SYN_REPORT, 0)
+
+    def press(self, mods: list[int], key: int, times: int = 1, gap: float = 0.012) -> None:
+        """Поєднання клавіш: тримаємо модифікатори (Ctrl, Alt…) і times разів тиснемо key."""
+        with self._lock:
+            fd = self._open()
+            for m in mods:
+                self._key(fd, m, True)
+            try:
+                for i in range(times):
+                    if i:
+                        time.sleep(gap)
+                    self._key(fd, key, True)
+                    time.sleep(0.008)
+                    self._key(fd, key, False)
+            finally:
+                for m in reversed(mods):
+                    self._key(fd, m, False)
+
+    def type_keys(self, items: list[tuple[int, bool, bool]]) -> None:
+        """Набрати літери: [(клавіша, із Shift, з AltGr)]."""
+        with self._lock:
+            fd = self._open()
+            for key, shift, altgr in items:
+                mods = ([KEY_LEFTSHIFT] if shift else []) + ([KEY_RIGHTALT] if altgr else [])
+                for m in mods:
+                    self._key(fd, m, True)
+                self._key(fd, key, True)
+                time.sleep(0.004)
+                self._key(fd, key, False)
+                for m in reversed(mods):
+                    self._key(fd, m, False)
+                time.sleep(0.003)
+
+
+# ---------------------------------------------------------------- тачпад і клавіатура з телефона
+
+KEY_MAX_TYPED = 248  # KEY_MICMUTE: усі звичайні клавіші
+KEY_ESC, KEY_BACKSPACE, KEY_TAB, KEY_ENTER, KEY_SPACE = 1, 14, 15, 28, 57
+KEY_LEFTCTRL, KEY_LEFTALT, KEY_RIGHTALT, KEY_LEFTMETA = 29, 56, 100, 125
+KEY_CODES = {
+    "esc": KEY_ESC, "minus": 12, "equal": 13, "backspace": KEY_BACKSPACE, "tab": KEY_TAB, "enter": KEY_ENTER,
+    "space": KEY_SPACE, "home": 102, "up": 103, "pgup": 104, "left": 105, "right": 106, "end": 107, "down": 108,
+    "pgdn": 109, "insert": 110, "delete": 111, **{f"f{i}": 58 + i for i in range(1, 11)}, "f11": 87, "f12": 88,
+    **dict(zip("1234567890", range(2, 12))), **dict(zip("qwertyuiop", range(16, 26))),
+    **dict(zip("asdfghjkl", range(30, 39))), **dict(zip("zxcvbnm", range(44, 51))),
+}
+MOD_CODES = {"ctrl": KEY_LEFTCTRL, "alt": KEY_LEFTALT, "shift": KEY_LEFTSHIFT, "super": KEY_LEFTMETA}
+# Розкладка US, коли libxkbcommon немає: клавіші рядами, без Shift і з Shift
+US_ROWS = [("`1234567890-=", "~!@#$%^&*()_+", [41, *range(2, 14)]), ("qwertyuiop[]\\", "QWERTYUIOP{}|", [*range(16, 28), 43]),
+           ("asdfghjkl;'", 'ASDFGHJKL:"', list(range(30, 41))), ("zxcvbnm,./", "ZXCVBNM<>?", list(range(44, 54)))]
+
+BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
+REL_X, REL_Y, REL_HWHEEL, REL_WHEEL, REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES = 0, 1, 6, 8, 11, 12
+BUTTON_CODES = {"left": BTN_LEFT, "right": BTN_RIGHT, "middle": BTN_MIDDLE}
+
+
+class VirtualMouse:
+    """Миша через /dev/uinput (тачпад на телефоні): система бачить її як справжню, і на Wayland теж."""
+
+    def __init__(self) -> None:
+        self._fd: int | None = None
+        self._lock = threading.Lock()
+        self._wheel = [0, 0]  # недокручене до цілого «клацання» коліщатка (для старих програм)
+
+    available = staticmethod(VirtualKeyboard.available)
+
+    def _open(self) -> int:
+        if self._fd is not None:
+            return self._fd
+        try:
+            fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:
+            raise ControlError("Тачпад запрацює після install-linux.sh і повторного входу в систему.") from None
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_REL)
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_SYN)
+        for b in BUTTON_CODES.values():
+            fcntl.ioctl(fd, UI_SET_KEYBIT, b)
+        for r in (REL_X, REL_Y, REL_HWHEEL, REL_WHEEL, REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES):
+            fcntl.ioctl(fd, UI_SET_RELBIT, r)
+        os.write(fd, struct.pack("80sHHHHI256i", b"PC Remote mouse", BUS_VIRTUAL, 0x1209, 0x5053, 1, 0, *([0] * 256)))
+        fcntl.ioctl(fd, UI_DEV_CREATE)
+        time.sleep(0.7)
+        self._fd = fd
+        return fd
+
+    def warm(self) -> None:
+        try:
+            with self._lock:
+                self._open()
+        except (ControlError, OSError) as e:
+            log("Віртуальна миша:", e)
+
+    def _emit(self, fd: int, etype: int, code: int, value: int) -> None:
+        os.write(fd, struct.pack("llHHi", 0, 0, etype, code, value))
+
+    def run(self, ops: list[tuple]) -> None:
+        with self._lock:
+            fd = self._open()
+            for op in ops:
+                if op[0] == "move":
+                    if op[1]:
+                        self._emit(fd, EV_REL, REL_X, op[1])
+                    if op[2]:
+                        self._emit(fd, EV_REL, REL_Y, op[2])
+                    self._emit(fd, EV_SYN, SYN_REPORT, 0)
+                elif op[0] == "scroll":
+                    self._scroll(fd, op[1], op[2])
+                else:
+                    self._button(fd, BUTTON_CODES[op[1]], op[2])
+
+    def _scroll(self, fd: int, sx: int, sy: int) -> None:
+        # плавна прокрутка (1/120 клацання) і, для старих програм, цілі клацання; коліщатко «вгору» — додатне
+        for axis, hi, lo, v in ((0, REL_HWHEEL_HI_RES, REL_HWHEEL, sx), (1, REL_WHEEL_HI_RES, REL_WHEEL, -sy)):
+            if not v:
+                continue
+            self._emit(fd, EV_REL, hi, v)
+            self._wheel[axis] += v
+            notches = int(self._wheel[axis] / 120)
+            if notches:
+                self._wheel[axis] -= notches * 120
+                self._emit(fd, EV_REL, lo, notches)
+        self._emit(fd, EV_SYN, SYN_REPORT, 0)
+
+    def _button(self, fd: int, code: int, do: str) -> None:
+        def press(down: bool) -> None:
+            self._emit(fd, EV_KEY, code, 1 if down else 0)
+            self._emit(fd, EV_SYN, SYN_REPORT, 0)
+
+        if do in ("down", "up"):
+            press(do == "down")
+            return
+        for i in range(2 if do == "double" else 1):
+            if i:
+                time.sleep(0.04)
+            press(True)
+            time.sleep(0.012)
+            press(False)
+
+
+def gsettings(schema: str, key: str):
+    """Значення з налаштувань GNOME (None, якщо немає gsettings чи такого ключа)."""
+    try:
+        out = run(["gsettings", "get", schema, key], timeout=3).strip()
+    except ControlError:
+        return None
+    out = re.sub(r"^@\S+\s+", "", out)  # «@a(ss) []» — порожній список з типом
+    try:
+        return ast.literal_eval(out)
+    except (ValueError, SyntaxError):
+        return None
+
+
+class _RuleNames(ctypes.Structure):
+    _fields_ = [("rules", ctypes.c_char_p), ("model", ctypes.c_char_p), ("layout", ctypes.c_char_p),
+                ("variant", ctypes.c_char_p), ("options", ctypes.c_char_p)]
+
+
+def _xkb():
+    name = ctypes.util.find_library("xkbcommon") or "libxkbcommon.so.0"
+    lib = ctypes.CDLL(name)
+    P, U = ctypes.c_void_p, ctypes.c_uint32
+    for fn, res, args in (("xkb_context_new", P, [ctypes.c_int]), ("xkb_context_unref", None, [P]),
+                          ("xkb_keymap_new_from_names", P, [P, ctypes.POINTER(_RuleNames), ctypes.c_int]),
+                          ("xkb_keymap_unref", None, [P]), ("xkb_keymap_min_keycode", U, [P]),
+                          ("xkb_keymap_max_keycode", U, [P]), ("xkb_keymap_num_layouts", U, [P]),
+                          ("xkb_keymap_num_layouts_for_key", U, [P, U]), ("xkb_keymap_num_levels_for_key", U, [P, U, U]),
+                          ("xkb_keymap_key_get_syms_by_level", ctypes.c_int, [P, U, U, U, ctypes.POINTER(ctypes.POINTER(U))]),
+                          ("xkb_keysym_to_utf32", U, [U]), ("xkb_keymap_mod_get_index", U, [P, ctypes.c_char_p])):
+        f = getattr(lib, fn)
+        f.restype, f.argtypes = res, args
+    try:
+        f = lib.xkb_keymap_key_get_mods_for_level  # libxkbcommon 1.0+
+        f.restype, f.argtypes = ctypes.c_size_t, [P, U, U, U, ctypes.POINTER(U), ctypes.c_size_t]
+    except AttributeError:
+        pass
+    return lib
+
+
+ISO_LEVEL3_SHIFT = 0xFE03
+
+
+def xkb_tables(layouts: list[str], variants: list[str], options: str) -> list[dict]:
+    """Для кожної розкладки: літера → (клавіша evdev, із Shift, з AltGr). Порядок розкладок — як у GNOME."""
+    try:
+        lib = _xkb()
+    except OSError:
+        return [us_table()]
+    ctx = lib.xkb_context_new(0)
+    if not ctx:
+        return [us_table()]
+    names = _RuleNames(b"evdev", b"pc105", ",".join(layouts).encode(), ",".join(variants).encode(), options.encode())
+    km = lib.xkb_keymap_new_from_names(ctx, ctypes.byref(names), 0)
+    if not km:
+        lib.xkb_context_unref(ctx)
+        return [us_table()]
+    try:
+        invalid = 0xFFFFFFFF
+        idx = {n: lib.xkb_keymap_mod_get_index(km, n.encode()) for n in ("Shift", "Mod5", "LevelThree")}
+        bit = {n: (1 << i if i != invalid else 0) for n, i in idx.items()}
+        shift, l3 = bit["Shift"], bit["Mod5"] | bit["LevelThree"]
+        syms = ctypes.POINTER(ctypes.c_uint32)()
+        mods_for = getattr(lib, "xkb_keymap_key_get_mods_for_level", None)
+        masks = (ctypes.c_uint32 * 8)()
+
+        def sym(kc: int, g: int, level: int) -> int:
+            n = lib.xkb_keymap_num_layouts_for_key(km, kc)
+            if not n:
+                return 0
+            return syms[0] if lib.xkb_keymap_key_get_syms_by_level(km, kc, g % n, level, ctypes.byref(syms)) >= 1 else 0
+
+        def level_mods(kc: int, g: int, level: int):
+            if not mods_for:
+                return [(False, False), (True, False), (False, True), (True, True)][level] if level < 4 else None
+            n = lib.xkb_keymap_num_layouts_for_key(km, kc)
+            for m in masks[:mods_for(km, kc, g % n, level, masks, 8)]:
+                if not m & ~(shift | l3):  # лише Shift і AltGr (не Caps Lock тощо)
+                    return bool(m & shift), bool(m & l3)
+            return None
+
+        tables = []
+        lo, hi = lib.xkb_keymap_min_keycode(km), min(lib.xkb_keymap_max_keycode(km), KEY_MAX_TYPED + 8)
+        for g in range(lib.xkb_keymap_num_layouts(km)):
+            has_l3 = sym(KEY_RIGHTALT + 8, g, 0) == ISO_LEVEL3_SHIFT
+            table: dict[str, tuple[int, bool, bool]] = {}
+            for kc in range(max(lo, 9), hi + 1):  # evdev = xkb − 8; спершу основний блок, цифровий — пізніше
+                n = lib.xkb_keymap_num_layouts_for_key(km, kc)
+                if not n:
+                    continue
+                for level in range(lib.xkb_keymap_num_levels_for_key(km, kc, g % n)):
+                    cp = lib.xkb_keysym_to_utf32(sym(kc, g, level))
+                    if cp < 32 or cp == 127:
+                        continue
+                    ch = chr(cp)
+                    if ch in table:
+                        continue
+                    mods = level_mods(kc, g, level)
+                    if mods is None or (mods[1] and not has_l3):
+                        continue
+                    table[ch] = (kc - 8, *mods)
+            tables.append(table)
+        return tables or [us_table()]
+    finally:
+        lib.xkb_keymap_unref(km)
+        lib.xkb_context_unref(ctx)
+
+
+def us_table() -> dict:
+    table = {" ": (KEY_SPACE, False, False)}
+    for low, high, codes in US_ROWS:
+        for a, b, code in zip(low, high, codes):
+            table[a] = (code, False, False)
+            table[b] = (code, True, False)
+    return table
+
+
+def parse_accel(accel: str):
+    """«<Super>space» → ([модифікатори evdev], клавіша evdev) або None."""
+    mods = []
+    for m in re.findall(r"<(\w+)>", accel):
+        code = {"super": KEY_LEFTMETA, "mod4": KEY_LEFTMETA, "control": KEY_LEFTCTRL, "primary": KEY_LEFTCTRL,
+                "ctrl": KEY_LEFTCTRL, "alt": KEY_LEFTALT, "mod1": KEY_LEFTALT, "shift": KEY_LEFTSHIFT}.get(m.lower())
+        if code is None:
+            return None
+        mods.append(code)
+    key = re.sub(r"<\w+>", "", accel).strip().lower()
+    code = KEY_CODES.get(key) or {"tab": KEY_TAB}.get(key)
+    return (mods, code) if mods and code else None
+
+
+class LayoutTyper:
+    """Набирає текст з телефона клавішами віртуальної клавіатури. Літеру шукаємо в поточній розкладці
+    GNOME; немає — перемикаємо на розкладку, де вона є (комбінацією GNOME, зазвичай Super+Пробіл),
+    а коли набір закінчено, повертаємо розкладку, що була."""
+
+    RESTORE_S = 2.0
+
+    def __init__(self, keyboard: VirtualKeyboard) -> None:
+        self.kb = keyboard
+        self._lock = threading.Lock()
+        self._tables: tuple | None = None   # (ключ розкладок, таблиці)
+        self._home: tuple | None = None      # розкладка людини, якщо ми її перемкнули
+        self._timer: threading.Timer | None = None
+
+    def state(self) -> dict:
+        srcs = gsettings("org.gnome.desktop.input-sources", "sources") or []
+        xkb = [s[1] for s in srcs if isinstance(s, tuple) and len(s) == 2 and s[0] == "xkb"][:4] or ["us"]
+        mru = [s for s in (gsettings("org.gnome.desktop.input-sources", "mru-sources") or [])
+               if isinstance(s, tuple) and len(s) == 2] or [("xkb", x) for x in xkb]
+        opts = gsettings("org.gnome.desktop.input-sources", "xkb-options") or []
+        cur = mru[0][1] if mru and mru[0][0] == "xkb" and mru[0][1] in xkb else xkb[0]
+        return {"ids": xkb, "mru": mru, "current": xkb.index(cur), "options": ",".join(o for o in opts if isinstance(o, str))}
+
+    def tables(self, st: dict) -> list[dict]:
+        key = (tuple(st["ids"]), st["options"])
+        if not self._tables or self._tables[0] != key:
+            lv = [(x.split("+", 1) + [""])[:2] for x in st["ids"]]
+            self._tables = (key, xkb_tables([a for a, _ in lv], [b for _, b in lv], st["options"]))
+        return self._tables[1]
+
+    def type(self, text: str) -> list[str]:
+        """Набрати текст; повертає літери, яких немає в жодній розкладці ПК."""
+        with self._lock:
+            if self._timer:
+                self._timer.cancel()
+            st = self.state()
+            tables = self.tables(st)
+            cur = min(st["current"], len(tables) - 1)
+            plan: list[list] = []  # [розкладка або None (будь-яка), [клавіші]]
+            missing = []
+            for ch in text:
+                if ch in "\n\t":
+                    g, item = None, ((KEY_ENTER if ch == "\n" else KEY_TAB), False, False)
+                else:
+                    # лишаємось у розкладці, якою щойно набирали («youtube.com»: крапка є і в українській, але
+                    # перемикатись заради неї не варто), далі — поточна, далі — будь-яка, де ця літера є
+                    prev = plan[-1][0] if plan and plan[-1][0] is not None else cur
+                    g = next((i for i in (prev, cur, *range(len(tables))) if ch in tables[i]), -1)
+                    if g < 0:
+                        missing.append(ch)
+                        continue
+                    item = tables[g][ch]
+                    if plan and plan[-1][0] is None:
+                        plan[-1][0] = g
+                if plan and (g is None or plan[-1][0] == g):
+                    plan[-1][1].append(item)
+                else:
+                    plan.append([g, [item]])
+            for g, items in plan:
+                if g is not None and g != cur:
+                    st = self._switch(st, g)
+                    cur = g
+                self.kb.type_keys(items)
+            if self._home is not None:
+                self._timer = threading.Timer(self.RESTORE_S, self._restore)
+                self._timer.daemon = True
+                self._timer.start()
+            return missing
+
+    def _switch(self, st: dict, g: int, remember: bool = True) -> dict:
+        target = ("xkb", st["ids"][g])
+        accels = gsettings("org.gnome.desktop.wm.keybindings", "switch-input-source") or []
+        accel = next((a for a in map(parse_accel, accels) if a), None)
+        if accel is None or target not in st["mru"]:
+            raise ControlError(f"Щоб набрати ці літери, перемкни на ПК розкладку на «{st['ids'][g]}».")
+        if remember and self._home is None:
+            self._home = ("xkb", st["ids"][st["current"]])
+        # Super+Пробіл одразу перемикає на попередню розкладку; на дальшу — Пробіл ще раз, не відпускаючи Super
+        self.kb.press(accel[0], accel[1], times=st["mru"].index(target), gap=0.09)
+        for _ in range(10):
+            time.sleep(0.05)
+            st = self.state()
+            if st["mru"] and st["mru"][0] == target:
+                return st
+        raise ControlError(f"Не вдалося перемкнути розкладку на ПК. Перемкни на «{st['ids'][g]}» вручну.")
+
+    def _restore(self) -> None:
+        with self._lock:
+            home, self._home = self._home, None
+            if home is None:
+                return
+            try:
+                st = self.state()
+                if st["mru"] and st["mru"][0] != home and home[1] in st["ids"]:
+                    self._switch(st, st["ids"].index(home[1]), remember=False)
+            except ControlError as e:
+                log("Розкладка:", e)
 
 
 # ---------------------------------------------------------------- яскравість
@@ -724,8 +1100,11 @@ class LinuxBackend(LinuxBrightness):
     def __init__(self) -> None:
         super().__init__()
         self.keyboard = VirtualKeyboard()
-        if self.keyboard.available():  # створити клавіатуру заздалегідь: інакше перше натискання YouTube чекає 0,7 с
+        self.mouse = VirtualMouse()
+        self.typer = LayoutTyper(self.keyboard)
+        if self.keyboard.available():  # створити клавіатуру й мишу заздалегідь: інакше перше натискання чекає 0,7 с
             threading.Thread(target=self.keyboard.warm, daemon=True, name="keyboard").start()
+            threading.Thread(target=self.mouse.warm, daemon=True, name="mouse").start()
 
     def warnings(self) -> list[str]:
         notes = []
@@ -774,6 +1153,20 @@ class LinuxBackend(LinuxBrightness):
     def media_playing(self) -> bool:
         """Чи щось зараз грає (будь-який плеєр MPRIS)."""
         return any(mpris_prop(p, "PlaybackStatus") == "Playing" for p in mpris_players())
+
+    def pointer(self, ops: list[tuple]) -> None:
+        """Тачпад на телефоні: рух курсора, кнопки, прокрутка."""
+        self.mouse.run(ops)
+
+    def keys(self, ops: list[tuple]) -> str:
+        """Клавіатура на телефоні. Повертає літери, яких не вдалося набрати (немає в розкладках ПК)."""
+        missing: list[str] = []
+        for op in ops:
+            if op[0] == "text":
+                missing += self.typer.type(op[1])
+            else:
+                self.keyboard.press([MOD_CODES[m] for m in op[2]], KEY_CODES[op[1]], op[3])
+        return "".join(dict.fromkeys(missing))
 
     def tab_key(self, name: str) -> None:
         """Клавіша YouTube в активну вкладку браузера — навіть коли в браузері ще нічого не грало (і плеєра

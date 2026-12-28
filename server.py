@@ -46,8 +46,8 @@ if sys.stderr is None:  # pythonw (фоновий запуск): консолі 
     sys.stderr = sys.stdout = open(HERE / "server.log", "w", encoding="utf-8", buffering=1)
 
 sys.path.insert(0, str(HERE))
-from controls import (ACTIONS, APP_NEEDED, VERSION, ControlError, log, make_backend, session_env,  # noqa: E402
-                      shared_url, version_code)
+from controls import (ACTIONS, APP_NEEDED, VERSION, ControlError, key_ops, log, make_backend,  # noqa: E402
+                      pointer_ops, session_env, shared_url, version_code)
 from lamp import LampError, LampService  # noqa: E402
 from updater import Updater, UpdateError  # noqa: E402
 
@@ -653,6 +653,7 @@ class App:
             "sleep_in": self.sleep.remaining(),
             "platform": self.backend.name,
             "demo": self.backend.demo,
+            "touchpad": hasattr(self.backend, "pointer"),
             "apk": APK.is_file(),
             "apk_code": apk_code,
             # сторінка пульта, яку застосунок може взяти тут без перевстановлення, і найстаріший застосунок,
@@ -801,6 +802,17 @@ class App:
                     raise ControlError("Тут гучність змінюється лише кнопками")
                 set_volume(None if level is None else max(0, min(int(level), 100)), muted)
                 return {"volume": self.volume()}
+            if path == "/api/pointer":  # тачпад на телефоні: рух, кнопки, прокрутка — пачкою, по черзі
+                pointer = getattr(self.backend, "pointer", None)
+                if not pointer:
+                    raise ControlError("Тачпад для цього ПК не підтримується")
+                pointer(pointer_ops(data))
+                return {}
+            if path == "/api/keys":  # клавіатура на телефоні: текст і клавіші
+                keys = getattr(self.backend, "keys", None)
+                if not keys:
+                    raise ControlError("Клавіатура для цього ПК не підтримується")
+                return {"missing": keys(key_ops(data)) or ""}
             if path == "/api/sleep_timer":
                 self.sleep.start(max(0, min(int(data.get("minutes") or 0), 600)))
                 return {"sleep_in": self.sleep.remaining()}

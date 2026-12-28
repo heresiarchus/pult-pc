@@ -141,6 +141,113 @@ def tap(vk: int, extended: bool = False, shift: bool = False) -> None:
         _key(VK_SHIFT, up=True)
 
 
+# ---------------------------------------------------------------- тачпад і клавіатура з телефона
+# SendInput: текст набирається літерами Unicode (KEYEVENTF_UNICODE) — будь-якими, хоч яка розкладка на ПК.
+# Розміри полів задано явно, як у Windows, тож структури однакові в 32- і 64-бітному Python.
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", ctypes.c_int32), ("dy", ctypes.c_int32), ("mouseData", ctypes.c_uint32),
+                ("dwFlags", ctypes.c_uint32), ("time", ctypes.c_uint32), ("dwExtraInfo", ULONG_PTR)]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", ctypes.c_uint16), ("wScan", ctypes.c_uint16), ("dwFlags", ctypes.c_uint32),
+                ("time", ctypes.c_uint32), ("dwExtraInfo", ULONG_PTR)]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("u", _INPUT_UNION)]
+
+
+_sig(user32.SendInput, wintypes.UINT, wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
+KEYEVENTF_UNICODE = 0x0004
+MOUSE_FLAGS = {  # кнопка → (натиснути, відпустити)
+    "left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040),
+}
+MOUSEEVENTF_WHEEL, MOUSEEVENTF_HWHEEL = 0x0800, 0x1000
+VK_NAMES = {
+    "enter": 0x0D, "backspace": 0x08, "tab": 0x09, "esc": 0x1B, "space": 0x20, "pgup": 0x21, "pgdn": 0x22,
+    "end": 0x23, "home": 0x24, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "insert": 0x2D,
+    "delete": 0x2E, "minus": 0xBD, "equal": 0xBB, **{f"f{i}": 0x6F + i for i in range(1, 13)},
+    **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
+}
+VK_EXTENDED = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B}
+VK_MODS = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "super": 0x5B}
+
+
+def mouse_input(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> INPUT:
+    i = INPUT(type=INPUT_MOUSE)
+    i.u.mi = MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, 0)
+    return i
+
+
+def key_input(vk: int, up: bool = False, scan: int | None = None, unicode: bool = False) -> INPUT:
+    i = INPUT(type=INPUT_KEYBOARD)
+    flags = (KEYEVENTF_KEYUP if up else 0) | (KEYEVENTF_UNICODE if unicode else 0)
+    if not unicode and vk in VK_EXTENDED:
+        flags |= KEYEVENTF_EXTENDEDKEY
+    i.u.ki = KEYBDINPUT(vk, scan if scan is not None else user32.MapVirtualKeyW(vk, 0) & 0xFF, flags, 0, 0)
+    return i
+
+
+def pointer_inputs(ops: list[tuple]) -> list[INPUT]:
+    out = []
+    for op in ops:
+        if op[0] == "move":
+            out.append(mouse_input(MOUSEEVENTF_MOVE, op[1], op[2]))
+        elif op[0] == "scroll":  # коліщатко «від себе» — додатне; плавно, по 1/120 клацання
+            if op[2]:
+                out.append(mouse_input(MOUSEEVENTF_WHEEL, data=-op[2]))
+            if op[1]:
+                out.append(mouse_input(MOUSEEVENTF_HWHEEL, data=op[1]))
+        else:
+            down, up = MOUSE_FLAGS[op[1]]
+            if op[2] in ("down", "click", "double"):
+                out.append(mouse_input(down))
+            if op[2] in ("up", "click", "double"):
+                out.append(mouse_input(up))
+            if op[2] == "double":
+                out += [mouse_input(down), mouse_input(up)]
+    return out
+
+
+def text_inputs(text: str) -> list[INPUT]:
+    out = []
+    for ch in text:
+        if ch in "\n\t":
+            vk = 0x0D if ch == "\n" else 0x09
+            out += [key_input(vk), key_input(vk, up=True)]
+            continue
+        units = ch.encode("utf-16-le")
+        for k in range(0, len(units), 2):  # літера поза BMP (емодзі) — дві половинки UTF-16
+            unit = int.from_bytes(units[k:k + 2], "little")
+            out += [key_input(0, scan=unit, unicode=True), key_input(0, up=True, scan=unit, unicode=True)]
+    return out
+
+
+def combo_inputs(name: str, mods: tuple, times: int) -> list[INPUT]:
+    vk = VK_NAMES[name]
+    out = [key_input(VK_MODS[m]) for m in mods]
+    for _ in range(times):
+        out += [key_input(vk), key_input(vk, up=True)]
+    out += [key_input(VK_MODS[m], up=True) for m in reversed(mods)]
+    return out
+
+
+def send_inputs(items: list[INPUT]) -> None:
+    for k in range(0, len(items), 100):
+        part = items[k:k + 100]
+        arr = (INPUT * len(part))(*part)
+        if user32.SendInput(len(part), arr, ctypes.sizeof(INPUT)) != len(part):
+            raise ControlError("Windows не прийняв натискання. Буває, коли на ПК відкрито вікно, запущене від "
+                               "імені адміністратора, або екран заблоковано.")
+
+
 def _title(hwnd) -> str:
     n = user32.GetWindowTextLengthW(hwnd)
     if n <= 0:
@@ -765,6 +872,21 @@ class WindowsBackend(WinBrightness):
     def media_playing(self) -> bool:
         """Чи щось зараз грає (медіасесії Windows)."""
         return bool(_smtc(SMTC_PLAYING))
+
+    def pointer(self, ops: list[tuple]) -> None:
+        """Тачпад на телефоні: рух курсора, кнопки, прокрутка."""
+        with self._input_lock:
+            for k, op in enumerate(ops):
+                if k and op[0] == "button" and op[2] == "double":
+                    time.sleep(0.01)
+                send_inputs(pointer_inputs([op]))
+
+    def keys(self, ops: list[tuple]) -> str:
+        """Клавіатура на телефоні: текст будь-якими літерами й поєднання клавіш."""
+        with self._input_lock:
+            for op in ops:
+                send_inputs(text_inputs(op[1]) if op[0] == "text" else combo_inputs(op[1], op[2], op[3]))
+        return ""
 
     def tab_key(self, name: str) -> None:
         """Клавіша YouTube у вікно браузера з YouTube (там активна вкладка з щойно надісланим відео)."""

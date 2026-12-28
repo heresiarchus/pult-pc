@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-VERSION = "2.12"
+VERSION = "2.13"
 
 # Найстаріший застосунок для Android, з яким працює сторінка пульта цієї версії (web/index.html).
 # Нову сторінку застосунок бере у свого ПК сам, без перевстановлення (android/…/PageUpdate.java), тож новий
@@ -61,6 +61,78 @@ class ControlError(Exception):
 def log(*args) -> None:
     if sys.stderr is not None:
         print(time.strftime("%H:%M:%S"), *args, file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- тачпад і клавіатура з телефона
+
+MOUSE_BUTTONS = ("left", "right", "middle")
+# клавіші, які можна натиснути з телефона (текст набирається окремо, будь-якими літерами)
+KEY_NAMES = frozenset([
+    "enter", "backspace", "delete", "tab", "esc", "space", "up", "down", "left", "right",
+    "home", "end", "pgup", "pgdn", "insert", "minus", "equal",
+    *(f"f{i}" for i in range(1, 13)), *"abcdefghijklmnopqrstuvwxyz", *"0123456789",
+])
+KEY_MODS = ("ctrl", "alt", "shift", "super")
+MAX_OPS = 200
+MAX_TEXT = 2000
+
+
+def _num(v, limit: int) -> int:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError("число")
+    return max(-limit, min(int(round(v)), limit))
+
+
+def pointer_ops(data: dict) -> list[tuple]:
+    """Команди миші з телефона → [("move", dx, dy) | ("scroll", sx, sy) | ("button", кнопка, дія)].
+    Прокрутка в 1/120 «клацання» коліщатка: sy > 0 — донизу сторінки, sx > 0 — праворуч."""
+    ops = data.get("ops")
+    if not isinstance(ops, list) or not ops or len(ops) > MAX_OPS:
+        raise ValueError("ops")
+    out = []
+    for op in ops:
+        if not isinstance(op, dict):
+            raise ValueError("ops")
+        if "move" in op:
+            dx, dy = op["move"]
+            out.append(("move", _num(dx, 5000), _num(dy, 5000)))
+        elif "scroll" in op:
+            sx, sy = op["scroll"]
+            out.append(("scroll", _num(sx, 12000), _num(sy, 12000)))
+        elif "button" in op:
+            if op["button"] not in MOUSE_BUTTONS or op.get("do", "click") not in ("click", "double", "down", "up"):
+                raise ValueError("button")
+            out.append(("button", op["button"], op.get("do", "click")))
+        else:
+            raise ValueError("ops")
+    return out
+
+
+def key_ops(data: dict) -> list[tuple]:
+    """Клавіатура з телефона → [("text", рядок) | ("key", назва, (модифікатори…), скільки разів)]."""
+    ops = data.get("ops")
+    if not isinstance(ops, list) or not ops or len(ops) > MAX_OPS:
+        raise ValueError("ops")
+    out, total = [], 0
+    for op in ops:
+        if not isinstance(op, dict):
+            raise ValueError("ops")
+        if "text" in op:
+            text = op["text"]
+            if not isinstance(text, str) or not text:
+                raise ValueError("text")
+            total += len(text)
+            out.append(("text", text.replace("\r\n", "\n").replace("\r", "\n")))
+        elif "key" in op:
+            mods = op.get("mods") or []
+            if op["key"] not in KEY_NAMES or not isinstance(mods, list) or any(m not in KEY_MODS for m in mods):
+                raise ValueError("key")
+            out.append(("key", op["key"], tuple(m for m in KEY_MODS if m in mods), max(1, min(_num(op.get("times", 1), 100), 100))))
+        else:
+            raise ValueError("ops")
+    if total > MAX_TEXT:
+        raise ValueError("text")
+    return out
 
 
 # ---------------------------------------------------------------- посилання з телефона
@@ -223,6 +295,7 @@ class DemoBackend:
             {"index": 1, "name": "Демо-монітор 24\"", "brightness": 45, "power": True, "off": False},
         ]
         self._volume = {"level": 35, "muted": False}
+        self.cursor, self.scrolled, self.typed = (0, 0), (0, 0), ""  # тачпад і клавіатура (видно в журналі)
 
     def thread_init(self) -> None:
         pass
@@ -280,6 +353,34 @@ class DemoBackend:
         if muted is not None:
             self._volume["muted"] = muted
         log(f"[демо] гучність → {self._volume['level']}%{' (без звуку)' if self._volume['muted'] else ''}")
+
+    def pointer(self, ops: list[tuple]) -> None:
+        parts = []
+        for op in ops:
+            if op[0] == "move":
+                self.cursor = (self.cursor[0] + op[1], self.cursor[1] + op[2])
+                parts.append(f"курсор {op[1]:+d},{op[2]:+d}")
+            elif op[0] == "scroll":
+                self.scrolled = (self.scrolled[0] + op[1], self.scrolled[1] + op[2])
+                parts.append(f"прокрутка {op[1]:+d},{op[2]:+d}")
+            else:
+                parts.append(f"кнопка {op[1]} {op[2]}")
+        log("[демо] миша: " + "; ".join(parts))
+
+    def keys(self, ops: list[tuple]) -> str:
+        parts = []
+        for op in ops:
+            if op[0] == "text":
+                self.typed += op[1]
+                parts.append(f"текст «{op[1]}»")
+            else:
+                if op[1] == "backspace" and not op[2]:
+                    self.typed = self.typed[:-op[3]] if op[3] < len(self.typed) else ""
+                elif op[1] == "enter" and not op[2]:
+                    self.typed += "\n"
+                parts.append("клавіша " + "+".join([*op[2], op[1]]) + (f" ×{op[3]}" if op[3] > 1 else ""))
+        log("[демо] клавіатура: " + "; ".join(parts))
+        return ""
 
     def open_url(self, url: str, video: bool = False, launched=None) -> dict:
         log(f"[демо] відкрити в браузері: {url}")
