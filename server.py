@@ -571,6 +571,7 @@ class App:
         self.phone_seen: float | None = None  # коли телефон востаннє звертався до пульта
         self._shared_until = 0.0              # до коли медіакнопки керують надісланим відео клавішами (TAB_ACTIONS)
         self._open_seq = 0                    # яке надіслане посилання останнє (відкриття можуть перекриватися)
+        self._volume_error = ""               # остання помилка читання гучності (щоб не писати її щоразу)
         self._qr_shown = -1e9                 # коли востаннє показували QR-код на прохання телефона
         minutes = cfg.get("keep_awake_minutes", 30)
         self.keep_awake_s = max(0, min(int(minutes), 24 * 60)) * 60 if isinstance(minutes, int) else 1800
@@ -660,9 +661,23 @@ class App:
             "app_needed": version_code(APP_NEEDED),
             "update": self.updater.info(),
             "lamps": self.lamps.states(),  # збережений стан; свіжий телефон дочитає з /api/lamp
+            "volume": self.volume(),
             # False — пульт сам не запуститься після входу в систему: телефон запропонує ввімкнути автозапуск
             "autostart": None if self.backend.demo else autostart_state(),
         }
+
+    def volume(self) -> dict | None:
+        """Гучність ПК для крутилок і шкали на телефоні; None — цей ПК її не показує."""
+        get = getattr(self.backend, "volume", None)
+        if not get:
+            return None
+        try:
+            return get()
+        except ControlError as e:
+            if str(e) != self._volume_error:  # раз, а не на кожен запит
+                self._volume_error = str(e)
+                log("Не вдалося прочитати гучність:", e)
+            return None
 
     def _open(self, url: str, wait: bool) -> dict:
         """Відкрити посилання в браузері ПК. wait=False — відповісти, щойно браузер запущено: чи заграло відео,
@@ -775,6 +790,17 @@ class App:
                 except ControlError as e:
                     log("Не вдалося ввімкнути екран:", e)
                 return {"url": url, **self._open(url, wait=data.get("wait") is not False)}
+            if path == "/api/volume":  # крутилка й жести гучності на телефоні: одразу потрібне значення
+                level, muted = data.get("level"), data.get("muted")
+                if level is None and muted is None:
+                    raise BadRequest("level")
+                if muted is not None and not isinstance(muted, bool):
+                    raise BadRequest("muted")
+                set_volume = getattr(self.backend, "set_volume", None)
+                if not set_volume:
+                    raise ControlError("Тут гучність змінюється лише кнопками")
+                set_volume(None if level is None else max(0, min(int(level), 100)), muted)
+                return {"volume": self.volume()}
             if path == "/api/sleep_timer":
                 self.sleep.start(max(0, min(int(data.get("minutes") or 0), 600)))
                 return {"sleep_in": self.sleep.remaining()}
@@ -911,6 +937,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, **self.app.hello(), "sleep_in": self.app.sleep.remaining()})
             if url.path == "/api/state":
                 return self._json(200, self.app.state(old_app=self._old_app()))
+            if url.path == "/api/volume":
+                return self._json(200, {"ok": True, "volume": self.app.volume()})
             if url.path == "/api/peers":
                 return self._json(200, {"ok": True, "peers": self.app.discovery.scan()})
             if url.path == "/api/update":

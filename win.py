@@ -238,6 +238,33 @@ SMTC_PLAYING = SMTC_INIT + (
 )
 
 
+# Гучність: Core Audio (IAudioEndpointVolume) через невеликий клас C#, який PowerShell компілює раз за запуск.
+# Весь код в одному рядку: PowerShell отримує команди рядками. Порядок методів — як у таблиці методів COM.
+AUDIO_CS = (
+    "using System;using System.Runtime.InteropServices;"
+    "[Guid(\"5CDF2C82-841E-4546-9722-0CF74078229A\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]"
+    "public interface IPultVolume{int f();int g();int h();int i();int SetMasterVolumeLevelScalar(float v,ref Guid c);"
+    "int j();int GetMasterVolumeLevelScalar(out float v);int k();int l();int m();int n();"
+    "int SetMute([MarshalAs(UnmanagedType.Bool)]bool v,ref Guid c);int GetMute([MarshalAs(UnmanagedType.Bool)]out bool v);}"
+    "[Guid(\"D666063F-1587-4E43-81F1-B948E807363F\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]"
+    "public interface IPultDevice{int Activate(ref Guid id,int ctx,IntPtr p,out IPultVolume v);}"
+    "[Guid(\"A95664D2-9614-4F35-A746-DE8DB63617E6\"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]"
+    "public interface IPultDevices{int f();int GetDefaultAudioEndpoint(int flow,int role,out IPultDevice d);}"
+    "[ComImport,Guid(\"BCDE0395-E52F-467C-8E3D-C4579291692E\")]class PultDevicesCo{}"
+    "public static class PultAudio{"
+    "static IPultVolume V(){IPultDevice d;"
+    "Marshal.ThrowExceptionForHR(((IPultDevices)new PultDevicesCo()).GetDefaultAudioEndpoint(0,1,out d));"
+    "IPultVolume v;Guid g=typeof(IPultVolume).GUID;Marshal.ThrowExceptionForHR(d.Activate(ref g,23,IntPtr.Zero,out v));"
+    "return v;}"
+    "public static string Get(){IPultVolume v=V();float l;bool m;"
+    "Marshal.ThrowExceptionForHR(v.GetMasterVolumeLevelScalar(out l));Marshal.ThrowExceptionForHR(v.GetMute(out m));"
+    "return ((int)Math.Round(l*100)).ToString()+(m?\" 1\":\" 0\");}"
+    "public static void Level(int p){Guid c=Guid.Empty;Marshal.ThrowExceptionForHR(V().SetMasterVolumeLevelScalar(p/100f,ref c));}"
+    "public static void Mute(bool on){Guid c=Guid.Empty;Marshal.ThrowExceptionForHR(V().SetMute(on,ref c));}}"
+)
+AUDIO_INIT = "if(-not ('PultAudio' -as [type])){Add-Type -TypeDefinition '" + AUDIO_CS + "'};"
+
+
 def _smtc(command: str) -> int | None:
     try:
         out = _PS.run(command).strip()
@@ -721,6 +748,19 @@ class WindowsBackend(WinBrightness):
 
     def warnings(self) -> list[str]:
         return []
+
+    def volume(self) -> dict | None:
+        """Гучність основного виходу звуку: {"level": 0…100, "muted": так/ні}."""
+        out = _PS.run(AUDIO_INIT + "[PultAudio]::Get()", timeout=15).split()
+        if len(out) != 2 or not out[0].isdigit():
+            return None
+        return {"level": max(0, min(int(out[0]), 100)), "muted": out[1] == "1"}
+
+    def set_volume(self, level: int | None = None, muted: bool | None = None) -> None:
+        if level is not None:
+            _PS.run(AUDIO_INIT + f"[PultAudio]::Level({int(level)})", timeout=15)
+        if muted is not None:
+            _PS.run(AUDIO_INIT + f"[PultAudio]::Mute(${'true' if muted else 'false'})", timeout=15)
 
     def media_playing(self) -> bool:
         """Чи щось зараз грає (медіасесії Windows)."""

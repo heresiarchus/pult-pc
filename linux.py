@@ -789,6 +789,34 @@ class LinuxBackend(LinuxBrightness):
         key, shift = YT_KEYS[name]
         self.keyboard.tap(key, shift=shift)
 
+    def volume(self) -> dict | None:
+        """Гучність основного виходу звуку: {"level": 0…100, "muted": так/ні}; None — не знаємо як дізнатись."""
+        if shutil.which("wpctl"):
+            out = run(["env", "LC_ALL=C", "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+            m = re.search(r"Volume:\s*([\d.]+)", out)
+            if m:
+                return {"level": max(0, min(round(float(m.group(1)) * 100), 100)), "muted": "MUTED" in out}
+        if shutil.which("pactl"):
+            m = re.search(r"(\d+)%", run(["env", "LC_ALL=C", "pactl", "get-sink-volume", "@DEFAULT_SINK@"]))
+            if m:
+                mute = run(["env", "LC_ALL=C", "pactl", "get-sink-mute", "@DEFAULT_SINK@"])
+                return {"level": min(int(m.group(1)), 100), "muted": "yes" in mute.lower()}
+        return None
+
+    def set_volume(self, level: int | None = None, muted: bool | None = None) -> None:
+        if shutil.which("wpctl"):
+            if level is not None:
+                run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{level / 100:.2f}"])
+            if muted is not None:
+                run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0"])
+        elif shutil.which("pactl"):
+            if level is not None:
+                run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{level}%"])
+            if muted is not None:
+                run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if muted else "0"])
+        else:
+            raise ControlError("Гучність тут змінюється лише кнопками: не знайшов wpctl чи pactl.")
+
     def _volume(self, name: str, times: int) -> None:
         step = 2 * times
         if shutil.which("wpctl"):

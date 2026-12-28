@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-VERSION = "2.11"
+VERSION = "2.12"
 
 # Найстаріший застосунок для Android, з яким працює сторінка пульта цієї версії (web/index.html).
 # Нову сторінку застосунок бере у свого ПК сам, без перевстановлення (android/…/PageUpdate.java), тож новий
@@ -222,6 +222,7 @@ class DemoBackend:
             {"index": 0, "name": "Демо-монітор 27\"", "brightness": 70, "power": True, "off": False},
             {"index": 1, "name": "Демо-монітор 24\"", "brightness": 45, "power": True, "off": False},
         ]
+        self._volume = {"level": 35, "muted": False}
 
     def thread_init(self) -> None:
         pass
@@ -263,6 +264,22 @@ class DemoBackend:
 
     def action(self, name: str, times: int = 1) -> None:
         log(f"[демо] дія: {name}" + (f" ×{times}" if times > 1 else ""))
+        v = self._volume
+        if name == "vol_mute":
+            v["muted"] = not v["muted"]
+        elif name in ("vol_up", "vol_down"):
+            v["level"] = max(0, min(v["level"] + (2 if name == "vol_up" else -2) * times, 100))
+            v["muted"] = False
+
+    def volume(self) -> dict | None:
+        return dict(self._volume)
+
+    def set_volume(self, level: int | None = None, muted: bool | None = None) -> None:
+        if level is not None:
+            self._volume["level"] = level
+        if muted is not None:
+            self._volume["muted"] = muted
+        log(f"[демо] гучність → {self._volume['level']}%{' (без звуку)' if self._volume['muted'] else ''}")
 
     def open_url(self, url: str, video: bool = False, launched=None) -> dict:
         log(f"[демо] відкрити в браузері: {url}")
